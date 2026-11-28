@@ -3,80 +3,68 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>流沙吸吸乐 · SAND VORTEX — ASMR 真物理流沙 IAA 解压小游戏</title>
+  <title>抽抽琉璃塔 · STACK CRUSH 3D — 原创 3D 抽层塌落连爆 IAA 小游戏</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
   <div id="app-frame">
-    <!-- 顶部极简导航：三市场沙画切换 + 进度与资源 -->
+    <!-- 全屏真 3D WebGL 摄影棚舞台 -->
+    <div id="stage-3d"></div>
+    <div id="fx-overlay"></div>
+
+    <!-- 顶部极简浮层 HUD -->
     <header class="top-header">
-      <div class="market-switcher" role="tablist" aria-label="区域市场切换">
-        <button class="market-pill active" data-market="cn">🇨🇳 中国·流沙坊</button>
-        <button class="market-pill" data-market="jp">🇯🇵 日本·砂工房</button>
-        <button class="market-pill" data-market="us">🇺🇸 欧美·Sand Lab</button>
+      <div class="market-switcher" role="tablist" aria-label="区域市场 3D 材质切换">
+        <button class="market-pill active" data-market="cn">🇨🇳 中国·琉璃塔</button>
+        <button class="market-pill" data-market="jp">🇯🇵 日本·羊羹塔</button>
+        <button class="market-pill" data-market="us">🇺🇸 欧美·Stack Crush</button>
       </div>
 
       <div class="hud-row">
-        <div class="brand-title" id="brand-title">流沙吸吸乐</div>
+        <div class="brand-title" id="brand-title">抽抽琉璃塔</div>
         <div class="hud-actions">
-          <button class="pill-btn" id="btn-gallery">🖼️ <span id="btn-gallery-label">沙画册</span></button>
           <button class="pill-btn iaa-pill" id="btn-iaa">📊 <span id="btn-iaa-label">IAA 看板</span></button>
           <button class="icon-btn" id="btn-mute" title="Sound">🔊</button>
           <button class="icon-btn" id="btn-restart" title="Restart">↻</button>
         </div>
       </div>
 
-      <div class="progress-bar-row">
+      <div class="status-row">
         <div class="level-nav">
           <button class="lv-arrow" id="btn-prev-lv">◀</button>
-          <span id="hud-level">第 1 幅</span>
+          <span id="hud-level">第 1 塔</span>
           <button class="lv-arrow" id="btn-next-lv">▶</button>
         </div>
-        <div class="art-progress-wrap">
-          <div class="art-meta">
-            <span id="art-name">国宝大熊猫</span>
-            <span id="progress-text">0%</span>
-          </div>
-          <div class="progress-track">
-            <div id="progress-fill"></div>
-          </div>
-        </div>
-        <div class="coin-chip">★ <span id="hud-coins">120</span></div>
+        <div class="remain-chip" id="hud-remain">余 36 块</div>
+        <div class="coin-chip">★ <span id="hud-coins">150</span></div>
       </div>
     </header>
 
     <span class="streak-badge" id="hud-streak"></span>
 
-    <!-- 中央唯一视觉焦点：80x80 真物理 Falling Sand 彩沙雕塑画 + 环绕吸沙玻璃瓶轨道 -->
-    <main id="sand-stage">
-      <canvas id="sand-canvas"></canvas>
-    </main>
-
-    <!-- 底部操作台：简洁引导 + 4+1 停机坪 + 3 列玻璃瓶 + 道具栏 -->
+    <!-- 底部通透操作栏：提示 + 4+1 托盘 + 道具 -->
     <footer class="bottom-deck">
-      <div id="hint-strip">点击下方亮起的前排玻璃瓶，送上轨道疯狂吸沙！</div>
+      <div id="hint-pill">点击发光的蓝色「插销块」抽出，触发上下红琉璃塌落连爆！</div>
 
-      <div class="dock-panel">
-        <div id="dock-slots"></div>
+      <div class="tray-panel">
+        <div id="tray-slots"></div>
       </div>
 
-      <div id="queue-cols"></div>
-
       <div class="tools-bar">
-        <button class="tool-btn" id="btn-tool-shake">
-          <span class="tool-free-badge" id="badge-shake">免费 x1</span>
-          <span class="tool-emoji">🌪️</span>
-          <span class="tool-name" id="tool-shake-name">震盘塌沙</span>
+        <button class="tool-btn" id="btn-tool-smash">
+          <span class="tool-free-badge" id="badge-smash">免费 x1</span>
+          <span class="tool-emoji">🔨</span>
+          <span class="tool-name" id="tool-smash-name">强力碎锤</span>
         </button>
-        <button class="tool-btn" id="btn-tool-rainbow">
-          <span class="tool-ad-badge" id="badge-rainbow">▶ 激励</span>
-          <span class="tool-emoji">🌈</span>
-          <span class="tool-name" id="tool-rainbow-name">彩虹通吸</span>
-        </button>
-        <button class="tool-btn" id="btn-tool-fill">
-          <span class="tool-ad-badge" id="badge-fill">▶ 激励</span>
+        <button class="tool-btn" id="btn-tool-clear">
+          <span class="tool-ad-badge" id="badge-clear">▶ 激励</span>
           <span class="tool-emoji">✨</span>
-          <span class="tool-name" id="tool-fill-name">一键满瓶</span>
+          <span class="tool-name" id="tool-clear-name">清空托盘</span>
+        </button>
+        <button class="tool-btn" id="btn-tool-bomb">
+          <span class="tool-ad-badge" id="badge-bomb">▶ 激励</span>
+          <span class="tool-emoji">💥</span>
+          <span class="tool-name" id="tool-bomb-name">同色爆破</span>
         </button>
       </div>
     </footer>
@@ -84,40 +72,30 @@
     <!-- 通关胜利弹窗 -->
     <div class="modal-backdrop" id="win-modal">
       <div class="modal-card">
-        <div class="modal-hero-emoji">✨</div>
-        <div class="modal-title" id="win-title">流沙清空！</div>
-        <div class="modal-sub" id="win-hook">通关速度击败全国 91% 玩家</div>
+        <div class="modal-hero-emoji">🏆</div>
+        <div class="modal-title" id="win-title">完美拆塔！</div>
+        <div class="modal-sub" id="win-hook">一抽塌塔的手法击败全国 90% 玩家</div>
         <div class="reward-box">
           <span id="win-coins-label">赏金奖励</span>
-          <span class="reward-val" id="win-coins-val">+100</span>
+          <span class="reward-val" id="win-coins-val">+105</span>
         </div>
         <button class="cta-btn cta-rv" id="btn-win-double">▶ 看广告双倍领取</button>
-        <button class="cta-btn cta-primary" id="btn-win-next">下一幅沙画</button>
+        <button class="cta-btn cta-primary" id="btn-win-next">挑战下一座塔</button>
       </div>
     </div>
 
-    <!-- 停机坪满载复活弹窗 -->
+    <!-- 失败复活弹窗 -->
     <div class="modal-backdrop" id="fail-modal">
       <div class="modal-card">
-        <div class="modal-hero-emoji">⏳</div>
-        <div class="modal-title" id="fail-title">停机坪已满！</div>
-        <div class="modal-sub" id="fail-progress">只差最后 12% 的细沙就能全清！</div>
-        <button class="cta-btn cta-rv" id="btn-fail-revive">▶ 看视频满瓶 2 格 + 震盘续玩</button>
-        <button class="cta-btn cta-ghost" id="btn-fail-retry">重玩本幅</button>
+        <div class="modal-hero-emoji">💥</div>
+        <div class="modal-title" id="fail-title">托盘已满！</div>
+        <div class="modal-sub" id="fail-progress">只差最后 5 块就能彻底拆光！</div>
+        <button class="cta-btn cta-rv" id="btn-fail-revive">▶ 看视频清 3 格 + 送 1 次碎锤</button>
+        <button class="cta-btn cta-ghost" id="btn-fail-retry">重新拆塔</button>
       </div>
     </div>
 
-    <!-- 沙画图鉴弹窗 -->
-    <div class="modal-backdrop" id="gallery-modal">
-      <div class="modal-card">
-        <div class="modal-title" id="gal-title">已清空的流沙画册</div>
-        <div class="modal-sub" id="gal-sub">通关收集全部作品</div>
-        <div class="gal-grid" id="gal-grid"></div>
-        <button class="cta-btn cta-primary modal-close-btn">OK</button>
-      </div>
-    </div>
-
-    <!-- IAA 实时商业看板 -->
+    <!-- IAA 看板 -->
     <div class="modal-backdrop" id="iaa-modal">
       <div class="modal-card">
         <div class="modal-title">📊 IAA 变现数据看板</div>
@@ -129,7 +107,7 @@
       </div>
     </div>
 
-    <!-- 激励视频 / 插屏广告模拟层 -->
+    <!-- 激励视频模拟层 -->
     <div class="modal-backdrop" id="ad-overlay">
       <div class="ad-card">
         <div class="ad-topbar">
@@ -137,8 +115,8 @@
           <span style="font-size:11px;opacity:0.7;">IAA SDK Simulator</span>
         </div>
         <div class="ad-creative-stage">
-          <div class="ad-creative-icon">⏳</div>
-          <div class="ad-creative-title" id="ad-creative-title">ASMR 流沙激励广告演示</div>
+          <div class="ad-creative-icon">🧊</div>
+          <div class="ad-creative-title" id="ad-creative-title">3D 解压创新激励位模拟</div>
           <div class="ad-creative-tag" id="ad-creative-tag">Sponsored</div>
         </div>
         <div class="ad-progress-wrap">
@@ -153,11 +131,11 @@
     </div>
   </div>
 
-  <script src="js/patterns.js"></script>
+  <script src="lib/three.min.js"></script>
   <script src="js/themes.js"></script>
   <script src="js/audio.js"></script>
-  <script src="js/sandEngine.js"></script>
-  <script src="js/vfx.js"></script>
+  <script src="js/towerGen.js"></script>
+  <script src="js/scene3d.js"></script>
   <script src="js/iaa.js"></script>
   <script src="js/game.js"></script>
 </body>

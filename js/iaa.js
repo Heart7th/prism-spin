@@ -1,14 +1,14 @@
 /**
- * 流沙吸吸乐 SAND VORTEX - 商用级 IAA 广告变现模拟器与分市场 eCPM/IPU 看板
+ * 抽抽叠塔 3D (STACK CRUSH 3D) - 商用级 IAA 广告变现模拟器与实时 eCPM/IPU 看板
  */
-window.SV = window.SV || {};
+window.SC = window.SC || {};
 
-window.SV.IAA = (() => {
-  const STORAGE_KEY = 'sand_vortex_iaa_v1';
+window.SC.IAA = (() => {
+  const STORAGE_KEY = 'stack_crush_iaa_v1';
   const def = {
     rvViews: 0,
     ivViews: 0,
-    placements: { unlock_slot: 0, quake: 0, rainbow: 0, fill: 0, revive: 0, double_reward: 0 },
+    placements: { unlock_slot: 0, smash: 0, clear: 0, bomb: 0, revive: 0, double_reward: 0 },
     levelsCleared: 0,
     lastRvTs: 0,
     levelsSinceIv: 0
@@ -46,9 +46,9 @@ window.SV.IAA = (() => {
     sub.textContent = theme.i18n.adSponsor;
 
     const map = {
-      cn: ['微信小游戏高单价激励广告位模拟', '真实上线接入 wx.createRewardedVideoAd'],
-      jp: ['日本向けリワード動画スロット', 'AppLovin MAX / AdMob 連携対応'],
-      us: ['Tier-1 US/EU Rewarded Video Slot', 'AppLovin MAX / IronSource Ready']
+      cn: ['3D 解压小游戏高价值激励位模拟', '上线直连 wx.createRewardedVideoAd'],
+      jp: ['3D 連鎖パズル・高単価リワード枠', 'AppLovin MAX / AdMob 対応'],
+      us: ['Tier-1 3D Hybrid-Casual Rewarded Ad', 'AppLovin MAX / IronSource Ready']
     };
     const [ct, cg] = map[theme.id] || map.cn;
     cTitle.textContent = ct;
@@ -70,9 +70,8 @@ window.SV.IAA = (() => {
     if (timer) clearInterval(timer);
     timer = setInterval(() => {
       remain -= 1;
-      if (remain > 0) {
-        closeBtn.textContent = theme.i18n.adSkipIn.replace('{s}', remain);
-      } else {
+      if (remain > 0) closeBtn.textContent = theme.i18n.adSkipIn.replace('{s}', remain);
+      else {
         clearInterval(timer);
         timer = null;
         closeBtn.disabled = false;
@@ -88,7 +87,7 @@ window.SV.IAA = (() => {
       if (metrics.placements[placement] !== undefined) metrics.placements[placement]++;
       metrics.lastRvTs = Date.now();
       save();
-      window.SV.Audio.coin();
+      window.SC.Audio.coin();
       if (onReward) onReward();
     };
   }
@@ -117,8 +116,8 @@ window.SV.IAA = (() => {
     badge.textContent = 'INTERSTITIAL · IV';
     title.textContent = theme.i18n.ivTitle;
     sub.textContent = theme.i18n.ivSub;
-    cTitle.textContent = theme.id === 'cn' ? '关卡间隙智能插屏' : 'Smart-Paced Interstitial';
-    cTag.textContent = 'Frequency Capped · Retention Safe';
+    cTitle.textContent = theme.id === 'cn' ? '关卡间隙智能频控插屏' : 'Smart-Paced Interstitial';
+    cTag.textContent = 'Retention-Safe Cooldown';
 
     let remain = 2;
     bar.style.transition = 'none';
@@ -159,7 +158,7 @@ window.SV.IAA = (() => {
     const rvRev = (metrics.rvViews * theme.ecpm.rv) / 1000;
     const ivRev = (metrics.ivViews * theme.ecpm.iv) / 1000;
     const perUser = rvRev + ivRev;
-    const proj100k = perUser > 0 ? perUser * 100000 : (theme.ecpm.rv * 5.8 + theme.ecpm.iv * 3.0) * 100;
+    const proj100k = perUser > 0 ? perUser * 100000 : (theme.ecpm.rv * 6.0 + theme.ecpm.iv * 3.1) * 100;
     return {
       ...metrics,
       cur: theme.ecpm.currency,

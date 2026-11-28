@@ -1,16 +1,16 @@
-# 流沙吸吸乐 · SAND VORTEX
+# 抽抽琉璃塔 · STACK CRUSH 3D
 
-基于 2025–2026 年中、日、欧美头部 IAA / Hybrid-Casual 爆款规律（*Sand Loop* / *Pixel Flow!* / *Knit Out* / *Screwdom*）打造的新一代 **ASMR 真物理流沙画拆解**小游戏。
+基于 **Three.js 实时 WebGL PBR 摄影棚渲染** 打造的原创 3D 休闲解压 IAA 小游戏——融合「3D 积木塔抽块（Jenga）」+「重力塌落立体连通连爆」+「底部有限托盘三消回收」的全新原创玩法。
 
 ## 在线试玩（GitHub Pages）
 
-- 🇨🇳 中国·流沙坊（国宝大熊猫 / 招财福猫 / 鸿运锦鲤）：https://heart7th.github.io/prism-spin/?market=cn&level=1
-- 🇯🇵 日本·砂工房（赤富士と朝日 / 豆柴くん / 苺ケーキ）：https://heart7th.github.io/prism-spin/?market=jp&level=1
-- 🇺🇸 欧美·Sand Lab（Rubber Duck / Space Rocket / Pink Donut）：https://heart7th.github.io/prism-spin/?market=us&level=1
+- 🇨🇳 中国·琉璃塔（Lv.1 一抽塌半塔教学）：https://heart7th.github.io/prism-spin/?market=cn&level=1
+- 🇯🇵 日本·羊羹塔（Lv.2 冰晶块 + 核心炸弹）：https://heart7th.github.io/prism-spin/?market=jp&level=2
+- 🇺🇸 欧美·Stack Crush 3D（Lv.3 4×3×5 高塔）：https://heart7th.github.io/prism-spin/?market=us&level=3
 
-## 核心创新与爽点
+## 原创核心玩法（非照搬）
 
-- **80×80 真实 Falling Sand 重力流沙引擎**：每幅精美沙画由数千颗带天然矿物颗粒色差的真实细沙组成，外围被吸空瞬间触发肉眼可见的漏斗状真实沙崩！
-- **极简 0 噪点高级手作工作台美学**：去繁就简，让中央流动彩沙艺术画与晶莹 3D 透明玻璃吸沙瓶成为绝对视觉焦点。
-- **100% 确定性流式收割 + 停机坪二次出击**：点击前排玻璃瓶送上环绕磁吸滑轨，瓶口喷出彩色旋风将细沙实时吸入、瓶内水位飙升满瓶封盖；半满瓶停入 4+1 暂存停机坪，沙崩露出深层颜色后可随时再次点击上轨收割。
-- **⭐ 原创独门高潮「双瓶共振大漩涡」**：同时将 2 只同色瓶送上轨道，立刻触发跨层共振电弧与 3 倍深层漩涡吸力，直接掏空画心引发全盘大沙崩！
+- **抽块引发 3D 重力塌落连爆**：点击任意朝外暴露的 3D 圆角积木将其抽出（进入底部 4+1 托盘），上方整叠积木立刻在真实重力下“咣当”砸落；一旦砸落拼接出 **3 块及以上同色 3D 立体连通块**，瞬间发光鼓胀、炸成满台面真实弹跳的 3D 迷你碎块，并连续触发第 2 波、第 3 波大塌方！
+- **双线协同策略**：只靠往托盘凑 3 消很快爆槽；高手会 360° 旋转 3D 塔身，专找夹在上下同色块之间的关键「插销块」，**花 1 个托盘格的代价直接塌爆半座 3D 塔**！
+- **核心炸弹与冰晶块**：相邻连爆会自动引爆核心炸弹轰穿 3×3×3、并震碎相邻冰晶外壳。
+- **商业摄影棚级 3D 美术**：自托管 Three.js + PMREM 柔光箱 HDR 环境贴图 + 高精度圆角倒角积木 + PCF 软阴影 + 三市场 PBR 材质热切换。
