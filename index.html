@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>折光匣 · Prism Spin — 全球三市场 IAA 精品休闲小游戏</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app-frame">
+    <!-- 顶部区域：三市场实时包装切换 + 品牌与资源 HUD -->
+    <header class="top-header">
+      <div class="market-switcher" role="tablist" aria-label="区域市场包装切换">
+        <button class="market-pill active" data-market="cn">🇨🇳 中国·国潮</button>
+        <button class="market-pill" data-market="jp">🇯🇵 日本·和菓子</button>
+        <button class="market-pill" data-market="us">🇺🇸 欧美·奇幻</button>
+      </div>
+
+      <div class="hud-bar">
+        <div class="brand-block">
+          <div class="brand-title" id="brand-title">琉璃折光</div>
+          <div class="brand-sub" id="brand-sub">百宝匣 · 匠心雅玩</div>
+        </div>
+        <div class="hud-actions">
+          <button class="pill-btn" id="btn-collection">🏺 <span id="btn-collection-label">珍宝图鉴</span></button>
+          <button class="pill-btn iaa-pill" id="btn-iaa">📊 <span id="btn-iaa-label">IAA 看板</span></button>
+          <button class="icon-btn" id="btn-mute" title="Sound">🔊</button>
+          <button class="icon-btn" id="btn-restart" title="Restart">↻</button>
+        </div>
+      </div>
+
+      <div class="status-strip">
+        <div class="level-nav">
+          <button class="lv-arrow" id="btn-prev-lv" title="Prev Level">◀</button>
+          <span id="hud-level">第 1 关</span>
+          <button class="lv-arrow" id="btn-next-lv" title="Next Level">▶</button>
+        </div>
+        <span class="streak-badge" id="hud-streak"></span>
+        <div class="coin-chip">✨ <span id="hud-coins">120</span></div>
+      </div>
+    </header>
+
+    <!-- 顶部订单收集匣 -->
+    <section class="orders-section">
+      <div class="section-micro-label">
+        <span id="orders-label">百宝订单</span>
+        <span>3 = ✨</span>
+      </div>
+      <div class="orders-row">
+        <div class="order-tray" data-slot="0"></div>
+        <div class="order-tray" data-slot="1"></div>
+        <div class="order-next-box" id="order-next-preview"></div>
+      </div>
+    </section>
+
+    <!-- 中央高精度 Canvas 同心旋转折光盘 -->
+    <main id="board-stage">
+      <!-- 新手指引 / 危机提示浮条 -->
+      <div id="guide-banner"></div>
+      <canvas id="game-canvas"></canvas>
+    </main>
+
+    <!-- 底部暂存星槽 + 高转化 IAA 激励道具栏 -->
+    <footer class="bottom-deck">
+      <div class="dock-panel">
+        <div class="section-micro-label">
+          <span id="dock-label">暂存玉槽</span>
+          <span>4 + 1</span>
+        </div>
+        <div id="dock-slots"></div>
+      </div>
+
+      <div class="tools-bar">
+        <button class="tool-btn" id="btn-tool-magnet">
+          <span class="tool-ad-badge">▶ 激励</span>
+          <span class="tool-emoji">🧲</span>
+          <span class="tool-name" id="tool-magnet-name">星光吸纳</span>
+        </button>
+        <button class="tool-btn" id="btn-tool-shuffle">
+          <span class="tool-ad-badge">▶ 激励</span>
+          <span class="tool-emoji">✨</span>
+          <span class="tool-name" id="tool-shuffle-name">乾坤重排</span>
+        </button>
+        <button class="tool-btn" id="btn-tool-hint">
+          <span class="tool-free-badge">FREE</span>
+          <span class="tool-emoji">💡</span>
+          <span class="tool-name" id="tool-hint-name">灵光指引</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- 通关胜利弹窗 -->
+    <div class="modal-backdrop" id="win-modal">
+      <div class="modal-card">
+        <div class="modal-hero-emoji">🏆</div>
+        <div class="modal-title" id="win-title">巧夺天工！</div>
+        <div class="modal-sub" id="win-hook">本关已击败全国 88.6% 玩家</div>
+        <div class="reward-box">
+          <span id="win-coins-label">赏金奖励</span>
+          <span class="reward-val" id="win-coins-val">+75</span>
+        </div>
+        <button class="cta-btn cta-rv" id="btn-win-double">▶ 看广告双倍领取</button>
+        <button class="cta-btn cta-primary" id="btn-win-next">进入下一关</button>
+      </div>
+    </div>
+
+    <!-- 暂存槽满失败挽留弹窗 -->
+    <div class="modal-backdrop" id="fail-modal">
+      <div class="modal-card">
+        <div class="modal-hero-emoji">⏳</div>
+        <div class="modal-title" id="fail-title">暂存玉槽已满</div>
+        <div class="modal-sub" id="fail-progress">距离通关仅差最后 18%！</div>
+        <button class="cta-btn cta-rv" id="btn-fail-revive">▶ 看视频续命 (清2格继续)</button>
+        <button class="cta-btn cta-ghost" id="btn-fail-retry">重新挑战本关</button>
+      </div>
+    </div>
+
+    <!-- 收藏图鉴弹窗 -->
+    <div class="modal-backdrop" id="collection-modal">
+      <div class="modal-card">
+        <div class="modal-title" id="col-title">传世珍宝图鉴</div>
+        <div class="modal-sub" id="col-sub">通关收集非遗琉璃奇珍，提升长线留存</div>
+        <div class="col-grid" id="col-grid"></div>
+        <button class="cta-btn cta-primary modal-close-btn">OK</button>
+      </div>
+    </div>
+
+    <!-- IAA 商业化实时监测看板弹窗 -->
+    <div class="modal-backdrop" id="iaa-modal">
+      <div class="modal-card">
+        <div class="modal-title">📊 IAA 变现数据看板</div>
+        <div id="iaa-body"></div>
+        <div style="display:flex;gap:8px;">
+          <button class="cta-btn cta-ghost" id="btn-iaa-reset" style="flex:1;">重置统计</button>
+          <button class="cta-btn cta-primary modal-close-btn" style="flex:1.6;">返回游戏</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 激励视频 / 插屏广告模拟播放器 -->
+    <div class="modal-backdrop" id="ad-overlay">
+      <div class="ad-card">
+        <div class="ad-topbar">
+          <span class="ad-badge" id="ad-type-badge">RV</span>
+          <span style="font-size:11px;opacity:0.65;">IAA SDK Simulator</span>
+        </div>
+        <div class="ad-creative-stage">
+          <div class="ad-creative-icon">🎬</div>
+          <div class="ad-creative-title" id="ad-creative-title">精选广告创意展示</div>
+          <div class="ad-creative-tag" id="ad-creative-tag">Sponsored</div>
+        </div>
+        <div class="ad-progress-wrap">
+          <div id="ad-progress-bar"></div>
+        </div>
+        <div class="ad-footer">
+          <div id="ad-title">激励视频广告</div>
+          <div id="ad-sub">完整观看即可领取奖励</div>
+          <button id="ad-close-btn" disabled>3 秒后可领取奖励</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/themes.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/vfx.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/iaa.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
