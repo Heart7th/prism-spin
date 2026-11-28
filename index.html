@@ -3,84 +3,80 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>啵啵弹珠铺 · BOUNCE POP — 3D 盲盒弹射清仓 IAA 小游戏</title>
+  <title>流沙吸吸乐 · SAND VORTEX — ASMR 真物理流沙 IAA 解压小游戏</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
   <div id="app-frame">
-    <!-- 顶部：三市场一键切换 + 商店标题 & 关卡资源栏 -->
+    <!-- 顶部极简导航：三市场沙画切换 + 进度与资源 -->
     <header class="top-header">
       <div class="market-switcher" role="tablist" aria-label="区域市场切换">
-        <button class="market-pill active" data-market="cn">🇨🇳 中国·盲盒铺</button>
-        <button class="market-pill" data-market="jp">🇯🇵 日本·甘味屋</button>
-        <button class="market-pill" data-market="us">🇺🇸 欧美·Toy Pop</button>
+        <button class="market-pill active" data-market="cn">🇨🇳 中国·流沙坊</button>
+        <button class="market-pill" data-market="jp">🇯🇵 日本·砂工房</button>
+        <button class="market-pill" data-market="us">🇺🇸 欧美·Sand Lab</button>
       </div>
 
-      <div class="hud-bar">
-        <div class="brand-row">
-          <div class="brand-title" id="brand-title">啵啵弹珠铺</div>
-        </div>
+      <div class="hud-row">
+        <div class="brand-title" id="brand-title">流沙吸吸乐</div>
         <div class="hud-actions">
-          <button class="pill-btn" id="btn-collection">🎁 <span id="btn-collection-label">盲盒柜</span></button>
+          <button class="pill-btn" id="btn-gallery">🖼️ <span id="btn-gallery-label">沙画册</span></button>
           <button class="pill-btn iaa-pill" id="btn-iaa">📊 <span id="btn-iaa-label">IAA 看板</span></button>
           <button class="icon-btn" id="btn-mute" title="Sound">🔊</button>
           <button class="icon-btn" id="btn-restart" title="Restart">↻</button>
         </div>
       </div>
 
-      <div class="status-strip">
+      <div class="progress-bar-row">
         <div class="level-nav">
-          <button class="lv-arrow" id="btn-prev-lv" title="Prev">◀</button>
-          <span id="hud-level">第 1 关</span>
-          <button class="lv-arrow" id="btn-next-lv" title="Next">▶</button>
+          <button class="lv-arrow" id="btn-prev-lv">◀</button>
+          <span id="hud-level">第 1 幅</span>
+          <button class="lv-arrow" id="btn-next-lv">▶</button>
         </div>
-        <span class="streak-badge" id="hud-streak"></span>
-        <div class="coin-chip">⭐ <span id="hud-coins">150</span></div>
+        <div class="art-progress-wrap">
+          <div class="art-meta">
+            <span id="art-name">国宝大熊猫</span>
+            <span id="progress-text">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progress-fill"></div>
+          </div>
+        </div>
+        <div class="coin-chip">★ <span id="hud-coins">120</span></div>
       </div>
     </header>
 
-    <!-- 顶部实时情绪萌宠店长 + 3D 盲盒订单箱 -->
-    <section class="orders-section">
-      <div class="mascot-strip">
-        <div class="mascot-avatar" id="mascot-avatar">
-          <img id="mascot-img" src="assets/sprites/cn_0.png" alt="Mascot" />
-        </div>
-        <div class="mascot-bubble" id="mascot-bubble">瞄准同款连撞最爽！</div>
-      </div>
-      <div class="orders-row">
-        <div class="order-tray" data-slot="0"></div>
-        <div class="order-tray" data-slot="1"></div>
-        <div class="order-next-box" id="order-next-preview"></div>
-      </div>
-    </section>
+    <span class="streak-badge" id="hud-streak"></span>
 
-    <!-- 中央 3D 盲盒浮力玻璃箱 + 果冻反弹大炮 -->
-    <main id="board-stage">
-      <div id="guide-banner"></div>
-      <canvas id="game-canvas"></canvas>
+    <!-- 中央唯一视觉焦点：80x80 真物理 Falling Sand 彩沙雕塑画 + 环绕吸沙玻璃瓶轨道 -->
+    <main id="sand-stage">
+      <canvas id="sand-canvas"></canvas>
     </main>
 
-    <!-- 底部 4+1 托盘 + 3D 糖果立体 IAA 道具按钮 -->
+    <!-- 底部操作台：简洁引导 + 4+1 停机坪 + 3 列玻璃瓶 + 道具栏 -->
     <footer class="bottom-deck">
+      <div id="hint-strip">点击下方亮起的前排玻璃瓶，送上轨道疯狂吸沙！</div>
+
       <div class="dock-panel">
         <div id="dock-slots"></div>
       </div>
 
+      <div id="queue-cols"></div>
+
       <div class="tools-bar">
-        <button class="tool-btn shake-btn" id="btn-tool-shake">
+        <button class="tool-btn" id="btn-tool-shake">
           <span class="tool-free-badge" id="badge-shake">免费 x1</span>
           <span class="tool-emoji">🌪️</span>
-          <span class="tool-name" id="tool-shake-name">狂风摇箱</span>
+          <span class="tool-name" id="tool-shake-name">震盘塌沙</span>
         </button>
-        <button class="tool-btn mega-btn" id="btn-tool-mega">
-          <span class="tool-ad-badge" id="badge-mega">▶ 激励</span>
+        <button class="tool-btn" id="btn-tool-rainbow">
+          <span class="tool-ad-badge" id="badge-rainbow">▶ 激励</span>
           <span class="tool-emoji">🌈</span>
-          <span class="tool-name" id="tool-mega-name">彩虹穿甲</span>
+          <span class="tool-name" id="tool-rainbow-name">彩虹通吸</span>
         </button>
-        <button class="tool-btn magnet-btn" id="btn-tool-magnet">
-          <span class="tool-ad-badge" id="badge-magnet">▶ 激励</span>
-          <span class="tool-emoji">🧲</span>
-          <span class="tool-name" id="tool-magnet-name">一键满箱</span>
+        <button class="tool-btn" id="btn-tool-fill">
+          <span class="tool-ad-badge" id="badge-fill">▶ 激励</span>
+          <span class="tool-emoji">✨</span>
+          <span class="tool-name" id="tool-fill-name">一键满瓶</span>
         </button>
       </div>
     </footer>
@@ -88,40 +84,40 @@
     <!-- 通关胜利弹窗 -->
     <div class="modal-backdrop" id="win-modal">
       <div class="modal-card">
-        <div class="modal-hero-emoji">🎉</div>
-        <div class="modal-title" id="win-title">完美清仓！</div>
-        <div class="modal-sub" id="win-hook">手速与准度击败全国 90% 玩家</div>
+        <div class="modal-hero-emoji">✨</div>
+        <div class="modal-title" id="win-title">流沙清空！</div>
+        <div class="modal-sub" id="win-hook">通关速度击败全国 91% 玩家</div>
         <div class="reward-box">
-          <span id="win-coins-label">本关赏金</span>
+          <span id="win-coins-label">赏金奖励</span>
           <span class="reward-val" id="win-coins-val">+100</span>
         </div>
         <button class="cta-btn cta-rv" id="btn-win-double">▶ 看广告双倍领取</button>
-        <button class="cta-btn cta-primary" id="btn-win-next">下一关继续爽</button>
+        <button class="cta-btn cta-primary" id="btn-win-next">下一幅沙画</button>
       </div>
     </div>
 
-    <!-- 托盘满槽失败挽留弹窗 -->
+    <!-- 停机坪满载复活弹窗 -->
     <div class="modal-backdrop" id="fail-modal">
       <div class="modal-card">
-        <div class="modal-hero-emoji">😱</div>
-        <div class="modal-title" id="fail-title">托盘爆满啦！</div>
-        <div class="modal-sub" id="fail-progress">只差最后 18% 就能全部清仓！</div>
-        <button class="cta-btn cta-rv" id="btn-fail-revive">▶ 看视频清 3 格 + 送彩虹炮！</button>
-        <button class="cta-btn cta-ghost" id="btn-fail-retry">重新挑战</button>
+        <div class="modal-hero-emoji">⏳</div>
+        <div class="modal-title" id="fail-title">停机坪已满！</div>
+        <div class="modal-sub" id="fail-progress">只差最后 12% 的细沙就能全清！</div>
+        <button class="cta-btn cta-rv" id="btn-fail-revive">▶ 看视频满瓶 2 格 + 震盘续玩</button>
+        <button class="cta-btn cta-ghost" id="btn-fail-retry">重玩本幅</button>
       </div>
     </div>
 
-    <!-- 3D 盲盒收集柜弹窗 -->
-    <div class="modal-backdrop" id="collection-modal">
+    <!-- 沙画图鉴弹窗 -->
+    <div class="modal-backdrop" id="gallery-modal">
       <div class="modal-card">
-        <div class="modal-title" id="col-title">我的 3D 潮玩盲盒柜</div>
-        <div class="modal-sub" id="col-sub">通关解锁隐藏款手办</div>
-        <div class="col-grid" id="col-grid"></div>
+        <div class="modal-title" id="gal-title">已清空的流沙画册</div>
+        <div class="modal-sub" id="gal-sub">通关收集全部作品</div>
+        <div class="gal-grid" id="gal-grid"></div>
         <button class="cta-btn cta-primary modal-close-btn">OK</button>
       </div>
     </div>
 
-    <!-- IAA 实时商业监测看板 -->
+    <!-- IAA 实时商业看板 -->
     <div class="modal-backdrop" id="iaa-modal">
       <div class="modal-card">
         <div class="modal-title">📊 IAA 变现数据看板</div>
@@ -141,8 +137,8 @@
           <span style="font-size:11px;opacity:0.7;">IAA SDK Simulator</span>
         </div>
         <div class="ad-creative-stage">
-          <div class="ad-creative-icon">🎁</div>
-          <div class="ad-creative-title" id="ad-creative-title">精选爆款小游戏推荐</div>
+          <div class="ad-creative-icon">⏳</div>
+          <div class="ad-creative-title" id="ad-creative-title">ASMR 流沙激励广告演示</div>
           <div class="ad-creative-tag" id="ad-creative-tag">Sponsored</div>
         </div>
         <div class="ad-progress-wrap">
@@ -157,11 +153,11 @@
     </div>
   </div>
 
+  <script src="js/patterns.js"></script>
   <script src="js/themes.js"></script>
   <script src="js/audio.js"></script>
-  <script src="js/levels.js"></script>
+  <script src="js/sandEngine.js"></script>
   <script src="js/vfx.js"></script>
-  <script src="js/renderer.js"></script>
   <script src="js/iaa.js"></script>
   <script src="js/game.js"></script>
 </body>

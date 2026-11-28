@@ -1,13 +1,15 @@
 /**
- * 啵啵弹珠铺 Bounce Peel - 极致解压多巴胺 Web Audio 音效引擎
- * 发射“啵”声、果冻弹跳、连击节节攀升爆汁音、一发秒箱欢呼和弦、狂风摇箱声
+ * 流沙吸吸乐 SAND VORTEX - 真实 ASMR 流沙与玻璃水琴音频合成引擎
+ * 包含：细沙高频流动“沙沙”白噪、随液面升高的清脆滴答音、香槟塞“啵！”满瓶声、双瓶漩涡共振、震盘沙瀑声
  */
-window.PS = window.PS || {};
+window.SV = window.SV || {};
 
-window.PS.Audio = (() => {
+window.SV.Audio = (() => {
   let ctx = null;
   let muted = false;
-  let currentThemeId = 'cn';
+  let themeId = 'cn';
+  let sandNoiseBuffer = null;
+  let lastGrainTime = 0;
 
   function ensure() {
     if (muted) return null;
@@ -15,171 +17,182 @@ window.PS.Audio = (() => {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
       ctx = new AC();
+      // 预生成 1 秒细腻沙粒噪声音源缓冲
+      const len = ctx.sampleRate;
+      sandNoiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = sandNoiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * 0.45;
+      }
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
 
   function getScale() {
-    const th = window.PS.THEMES[currentThemeId] || window.PS.THEMES.cn;
-    return th.scale;
+    return (window.SV.THEMES[themeId] || window.SV.THEMES.cn).scale;
   }
 
-  function setTheme(id) { currentThemeId = id; }
+  function setTheme(id) { themeId = id; }
   function setMuted(v) { muted = !!v; }
   function isMuted() { return muted; }
 
-  // Q 弹“啵！”发射声
-  function shoot(isMega = false) {
+  // 持续高频流沙 ASMR 粒感声 + 随装填比例上升的玻璃共鸣滴答
+  function sandSip(fillRatio = 0.2, isTwin = false) {
     const c = ensure();
-    if (!c) return;
+    if (!c || !sandNoiseBuffer) return;
     const now = c.currentTime;
+    if (now - lastGrainTime < 0.048) return; // 限频 20Hz，极致酥爽不刺耳
+    lastGrainTime = now;
+
+    // 1. 细腻流沙“沙沙”微脉冲
+    const src = c.createBufferSource();
+    src.buffer = sandNoiseBuffer;
+    const bp = c.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3400 + fillRatio * 2400 + (isTwin ? 600 : 0);
+    bp.Q.value = 2.4;
+
+    const ng = c.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(isTwin ? 0.085 : 0.055, now + 0.01);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(c.destination);
+    src.start(now, Math.random() * 0.6, 0.07);
+
+    // 2. 透明玻璃瓶液面上升清脆音高
+    const scale = getScale();
+    const idx = Math.min(scale.length - 1, Math.floor(fillRatio * scale.length));
     const osc = c.createOscillator();
-    const g = c.createGain();
-    osc.type = isMega ? 'sawtooth' : 'sine';
-    osc.frequency.setValueAtTime(isMega ? 190 : 280, now);
-    osc.frequency.exponentialRampToValueAtTime(isMega ? 920 : 680, now + 0.085);
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(isMega ? 0.16 : 0.2, now + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (isMega ? 0.22 : 0.12));
-    osc.connect(g);
-    g.connect(c.destination);
+    const og = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(scale[idx] * (isTwin ? 1.5 : 1.0), now);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.052, now + 0.006);
+    og.gain.exponentialRampToValueAtTime(0.0008, now + 0.07);
+    osc.connect(og);
+    og.connect(c.destination);
     osc.start(now);
-    osc.stop(now + 0.24);
+    osc.stop(now + 0.075);
   }
 
-  // 弹珠撞玻璃壁清脆弹跳声
-  function wallBounce() {
-    const c = ensure();
-    if (!c) return;
-    const now = c.currentTime;
-    const osc = c.createOscillator();
-    const g = c.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(420, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.045);
-    g.gain.setValueAtTime(0.09, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    osc.connect(g);
-    g.connect(c.destination);
-    osc.start(now);
-    osc.stop(now + 0.055);
-  }
-
-  // 撞飞异款玩具的 Q 弹“Duang”声
-  function toyBump() {
+  // 瓶子上轨“咻”轻盈滑入声
+  function launch() {
     const c = ensure();
     if (!c) return;
     const now = c.currentTime;
     const osc = c.createOscillator();
     const g = c.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(230 + Math.random() * 60, now);
-    osc.frequency.exponentialRampToValueAtTime(340, now + 0.05);
-    g.gain.setValueAtTime(0.11, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.08);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
     osc.connect(g);
     g.connect(c.destination);
     osc.start(now);
-    osc.stop(now + 0.075);
+    osc.stop(now + 0.1);
   }
 
-  // 核心多巴胺：命中同款玩具连击爆汁音（combo 越高音越清亮高亢！）
-  function popCombo(combo = 1) {
+  // 满瓶封盖香槟“啵！”+ 悦耳三和弦
+  function bottleFull() {
     const c = ensure();
     if (!c) return;
-    const scale = getScale();
-    const freq = scale[Math.min(scale.length - 1, Math.max(0, combo - 1))];
     const now = c.currentTime;
-
-    // 气泡爆破瞬态 + 清脆糖果钟琴主音
+    // 软木塞啵声
     const pop = c.createOscillator();
     const pg = c.createGain();
     pop.type = 'sine';
-    pop.frequency.setValueAtTime(freq * 0.7, now);
-    pop.frequency.exponentialRampToValueAtTime(freq * 1.45, now + 0.045);
+    pop.frequency.setValueAtTime(240, now);
+    pop.frequency.exponentialRampToValueAtTime(980, now + 0.055);
     pg.gain.setValueAtTime(0.18, now);
-    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    pg.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
     pop.connect(pg);
     pg.connect(c.destination);
     pop.start(now);
-    pop.stop(now + 0.065);
+    pop.stop(now + 0.08);
 
-    const bell = c.createOscillator();
-    const bg = c.createGain();
-    bell.type = 'triangle';
-    bell.frequency.setValueAtTime(freq, now);
-    bg.gain.setValueAtTime(0.001, now);
-    bg.gain.linearRampToValueAtTime(0.19, now + 0.008);
-    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-    bell.connect(bg);
-    bg.connect(c.destination);
-    bell.start(now);
-    bell.stop(now + 0.35);
-
-    // 3连及以上叠一个高八度闪亮泛音
-    if (combo >= 3) {
-      const hi = c.createOscillator();
-      const hg = c.createGain();
-      hi.type = 'sine';
-      hi.frequency.setValueAtTime(freq * 2, now + 0.03);
-      hg.gain.setValueAtTime(0.12, now + 0.03);
-      hg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-      hi.connect(hg);
-      hg.connect(c.destination);
-      hi.start(now + 0.03);
-      hi.stop(now + 0.38);
-    }
-  }
-
-  // 顶部订单箱满 3 个发货欢呼和弦
-  function trayComplete() {
-    const c = ensure();
-    if (!c) return;
     const scale = getScale();
-    const now = c.currentTime;
     [0, 2, 4, 5].forEach((idx, i) => {
-      const t = now + i * 0.048;
+      const t = now + 0.03 + i * 0.042;
       const osc = c.createOscillator();
       const g = c.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(scale[idx % scale.length], t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.16, t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      g.gain.linearRampToValueAtTime(0.13, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
       osc.connect(g);
       g.connect(c.destination);
       osc.start(t);
-      osc.stop(t + 0.4);
+      osc.stop(t + 0.36);
     });
   }
 
-  // 狂风摇箱呼呼声
-  function shakeBox() {
+  // 双瓶共振大漩涡启动音效
+  function twinVortex() {
     const c = ensure();
     if (!c) return;
     const now = c.currentTime;
-    const size = Math.floor(c.sampleRate * 0.38);
-    const buf = c.createBuffer(1, size, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < size; i++) {
-      d[i] = (Math.random() * 2 - 1) * Math.sin((i / size) * Math.PI);
-    }
+    [523.25, 783.99, 1046.5, 1567.98].forEach((f, i) => {
+      const t = now + i * 0.04;
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * 1.12, t + 0.22);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      osc.connect(g);
+      g.connect(c.destination);
+      osc.start(t);
+      osc.stop(t + 0.34);
+    });
+  }
+
+  // 震盘沙瀑声
+  function quake() {
+    const c = ensure();
+    if (!c || !sandNoiseBuffer) return;
+    const now = c.currentTime;
     const src = c.createBufferSource();
-    src.buffer = buf;
+    src.buffer = sandNoiseBuffer;
     const bp = c.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(400, now);
-    bp.frequency.exponentialRampToValueAtTime(1600, now + 0.18);
-    bp.frequency.exponentialRampToValueAtTime(520, now + 0.38);
-    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(1200, now);
+    bp.frequency.exponentialRampToValueAtTime(3800, now + 0.22);
+    bp.frequency.exponentialRampToValueAtTime(1400, now + 0.5);
+    bp.Q.value = 1.2;
     const g = c.createGain();
-    g.gain.setValueAtTime(0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
     src.connect(bp);
     bp.connect(g);
     g.connect(c.destination);
-    src.start(now);
+    src.start(now, 0, 0.55);
+  }
+
+  function dockPark() {
+    const c = ensure();
+    if (!c) return;
+    const now = c.currentTime;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.07);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g);
+    g.connect(c.destination);
+    osc.start(now);
+    osc.stop(now + 0.085);
   }
 
   function coin() {
@@ -192,12 +205,12 @@ window.PS.Audio = (() => {
       const g = c.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
-      g.gain.setValueAtTime(0.13, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      g.gain.setValueAtTime(0.12, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.connect(g);
       g.connect(c.destination);
       osc.start(t);
-      osc.stop(t + 0.2);
+      osc.stop(t + 0.18);
     });
   }
 
@@ -206,14 +219,14 @@ window.PS.Audio = (() => {
     if (!c) return;
     const scale = getScale();
     const now = c.currentTime;
-    [0, 2, 4, 5, 7, 8].forEach((idx, i) => {
+    [0, 1, 2, 3, 4, 5, 7].forEach((idx, i) => {
       const t = now + i * 0.07;
       const osc = c.createOscillator();
       const g = c.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(scale[idx % scale.length], t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.17, t + 0.012);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.012);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
       osc.connect(g);
       g.connect(c.destination);
@@ -232,30 +245,13 @@ window.PS.Audio = (() => {
       const g = c.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(f, t);
-      g.gain.setValueAtTime(0.13, t);
+      g.gain.setValueAtTime(0.11, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
       osc.connect(g);
       g.connect(c.destination);
       osc.start(t);
       osc.stop(t + 0.36);
     });
-  }
-
-  function dockWarning() {
-    const c = ensure();
-    if (!c) return;
-    const now = c.currentTime;
-    const osc = c.createOscillator();
-    const g = c.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(240, now + 0.12);
-    g.gain.setValueAtTime(0.12, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(g);
-    g.connect(c.destination);
-    osc.start(now);
-    osc.stop(now + 0.16);
   }
 
   function click() {
@@ -265,10 +261,10 @@ window.PS.Audio = (() => {
     const osc = c.createOscillator();
     const g = c.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(760, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.028);
-    g.gain.setValueAtTime(0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+    osc.frequency.setValueAtTime(720, now);
+    osc.frequency.exponentialRampToValueAtTime(480, now + 0.025);
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
     osc.connect(g);
     g.connect(c.destination);
     osc.start(now);
@@ -277,7 +273,6 @@ window.PS.Audio = (() => {
 
   return {
     setTheme, setMuted, isMuted,
-    shoot, wallBounce, toyBump, popCombo,
-    trayComplete, shakeBox, coin, victory, fail, dockWarning, click
+    sandSip, launch, bottleFull, twinVortex, quake, dockPark, coin, victory, fail, click
   };
 })();
