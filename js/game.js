@@ -1,276 +1,198 @@
 /**
- * 折光匣 Prism Spin - 核心游戏主控引擎
- * 完整串联：同心环拖拽旋转物理、共振贯通/棱镜折光射线追踪、破冰连锁、
- * 订单匣自动回流、三道具技能、三市场实时热切换、图鉴持久化和 IAA 变现闭环
+ * 啵啵弹珠铺 Bounce Peel - 物理弹射剥离核心主控引擎
+ * 核心乐趣：直觉瞄准借墙反弹 -> 首撞锁频 -> 同款连弹 Hitstop 爆收 x2/x3 一发秒箱 -> 异款撞飞翻滚 -> 狂风摇箱 & 彩虹穿甲炮
  */
 window.PS = window.PS || {};
 
 window.PS.Game = (() => {
-  const SAVE_KEY = 'prism_spin_save_v1';
-
+  const SAVE_KEY = 'bounce_peel_save_v2';
   const canvas = document.getElementById('game-canvas');
   const ctx = canvas.getContext('2d');
 
-  // 持久化玩家存档
   let save = loadSave();
 
   function loadSave() {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
+        const p = JSON.parse(raw);
         return {
-          themeId: parsed.themeId || 'cn',
-          level: parsed.level || 1,
-          maxLevel: parsed.maxLevel || 1,
-          coins: typeof parsed.coins === 'number' ? parsed.coins : 120,
-          streak: parsed.streak || 0,
-          muted: !!parsed.muted
+          themeId: p.themeId || 'cn',
+          level: p.level || 1,
+          maxLevel: p.maxLevel || 1,
+          coins: typeof p.coins === 'number' ? p.coins : 150,
+          streak: p.streak || 0,
+          muted: !!p.muted
         };
       }
     } catch (_) {}
-    return { themeId: 'cn', level: 1, maxLevel: 1, coins: 120, streak: 0, muted: false };
+    return { themeId: 'cn', level: 1, maxLevel: 1, coins: 150, streak: 0, muted: false };
   }
 
   function persistSave() {
-    try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(save));
-    } catch (_) {}
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (_) {}
   }
 
-  // 运行期关卡状态
   const state = {
     levelNum: 1,
-    rings: 2,
-    sectors: 6,
-    numColors: 3,
-    grid: [],
-    ringAngles: [],
+    toys: [],               // { id, type, x, y, vx, vy, r, angle, vrot, sx, sy }
+    bumpers: [],            // Q弹星光弹力柱 { x, y, r, hitAnim }
     orderQueue: [],
-    activeOrders: [null, null], // 顶部 2 个活跃订单匣: { id, color, filled, incoming }
-    dock: [],                   // 底部暂存槽: { color, isWild, arriving }
+    activeOrders: [null, null], // { uid, type, filled, incoming }
+    dock: [],               // { type, arriving }
     maxDockSlots: 4,
     fifthSlotUnlocked: false,
-    totalGems: 0,
-    clearedGems: 0,
-    activeRays: [],
+    freeShakeLeft: 1,       // 每关送 1 次免费狂风摇箱让玩家先上瘾！
+    totalToys: 0,
+    clearedToys: 0,
+    ball: null,             // 飞行中的弹珠
+    isAiming: false,
+    aimAngle: -Math.PI / 2,
+    aimTrace: null,
+    fever: 0,               // 0..100 满格变身🔥彩虹穿甲炮
+    megaReady: false,
+    cannonRecoil: 0,
+    boxShakeTime: 0,
+    boxShakeX: 0,
+    boxShakeY: 0,
     pendingFlights: 0,
-    dragRing: -1,
-    dragStartAngle: 0,
-    dragLastAngle: 0,
-    dragMovedRad: 0,
-    dragStartTime: 0,
-    dragTargetCell: null,
-    hint: null,
-    tutorialMode: 'none',
-    beatRate: '88.6',
-    status: 'playing', // 'playing' | 'won' | 'failed'
+    status: 'playing',
+    beatRate: '90.0',
     doubleClaimed: false,
     lastLayout: null,
-    nextOrderUid: 1
+    nextOrderUid: 1,
+    nextToyId: 1,
+    mascotMood: 'idle',     // 'idle' | 'combo' | 'oneshot' | 'danger'
+    mascotTimer: 0
   };
 
   let animTime = 0;
-  let lastFrameTs = 0;
+  let lastTs = 0;
   let canvasW = 390;
-  let canvasH = 420;
+  let canvasH = 440;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
-  let failCheckTimeout = null;
+  let failTimeout = null;
 
   function getTheme() {
     return window.PS.THEMES[save.themeId] || window.PS.THEMES.cn;
   }
 
   function t(key, vars = {}) {
-    const theme = getTheme();
-    let str = (theme.i18n && theme.i18n[key]) || key;
-    Object.keys(vars).forEach(k => {
-      str = str.replace(`{${k}}`, vars[k]);
-    });
-    return str;
+    let s = (getTheme().i18n && getTheme().i18n[key]) || key;
+    Object.keys(vars).forEach(k => { s = s.replace(`{${k}}`, vars[k]); });
+    return s;
   }
 
-  // ================== 折光与共振射线核心寻路算法 ==================
-  function computeActiveRays() {
-    const rays = [];
-    const { rings, sectors, grid } = state;
-
-    for (let s = 0; s < sectors; s++) {
-      let r = rings - 1;
-      let curS = s;
-      const pathNodes = [];
-      const gems = [];
-      const prisms = [];
-      const blockingIce = [];
-      let rayColor = -1; // -1 表示尚未锁定颜色（比如起始是 wild 或棱镜）
-      let hasRefract = false;
-
-      // 从最外环向盘心探测
-      while (r >= 0) {
-        const cell = grid[r][curS];
-        if (!cell) {
-          // 空槽直接穿透
-          r--;
-          continue;
-        }
-
-        if (cell.type === 'prism') {
-          pathNodes.push({ r, s: curS });
-          prisms.push({ r, s: curS, dir: cell.dir });
-          hasRefract = true;
-          curS = (curS + cell.dir + sectors) % sectors;
-          r--;
-          continue;
-        }
-
-        if (cell.frozen) {
-          // 遇到冰封阻挡：若已有已采集晶核，记录这颗紧邻的冰封以便震碎
-          if (gems.length > 0) {
-            blockingIce.push({ r, s: curS });
-          }
-          break;
-        }
-
-        // 普通 gem 或 wild
-        if (gems.length === 0) {
-          gems.push({ r, s: curS, cell });
-          pathNodes.push({ r, s: curS });
-          if (cell.type === 'gem') rayColor = cell.color;
-          r--;
-        } else {
-          const matches = cell.type === 'wild' || rayColor === -1 || cell.color === rayColor;
-          if (matches) {
-            gems.push({ r, s: curS, cell });
-            pathNodes.push({ r, s: curS });
-            if (rayColor === -1 && cell.type === 'gem') rayColor = cell.color;
-            r--;
-          } else {
-            break;
-          }
-        }
-      }
-
-      if (gems.length > 0) {
-        rays.push({
-          entrySector: s,
-          color: rayColor,
-          gems,
-          prisms,
-          pathNodes,
-          blockingIce,
-          hasRefract: hasRefract && gems.length >= 2
-        });
-      }
-    }
-
-    state.activeRays = rays;
+  function setMascotMood(mood, duration = 2.0) {
+    state.mascotMood = mood;
+    state.mascotTimer = duration;
+    updateMascotUI();
   }
 
-  // 检查是否极端情况只剩冰封，若是则自动融解保护 100% 可解
-  function ensureNotIceLocked() {
-    let anyUnfrozen = false;
-    const frozenCells = [];
-    for (let r = 0; r < state.rings; r++) {
-      for (let s = 0; s < state.sectors; s++) {
-        const c = state.grid[r][s];
-        if (!c || c.type === 'prism') continue;
-        if (!c.frozen) anyUnfrozen = true;
-        else frozenCells.push({ r, s, cell: c });
-      }
+  function updateMascotUI() {
+    const bubble = document.getElementById('mascot-bubble');
+    const avatar = document.getElementById('mascot-avatar');
+    if (!bubble || !avatar) return;
+
+    let msgKey = 'mascotIdle';
+    avatar.classList.remove('mood-combo', 'mood-danger');
+    if (state.mascotMood === 'oneshot') {
+      msgKey = 'mascotOneShot';
+      avatar.classList.add('mood-combo');
+    } else if (state.mascotMood === 'combo') {
+      msgKey = 'mascotCombo';
+      avatar.classList.add('mood-combo');
+    } else if (state.mascotMood === 'danger' || (state.dock.length >= state.maxDockSlots - 1 && state.status === 'playing')) {
+      msgKey = 'mascotDanger';
+      avatar.classList.add('mood-danger');
     }
-    if (!anyUnfrozen && frozenCells.length > 0) {
-      frozenCells.forEach(({ r, s, cell }) => {
-        cell.frozen = false;
-        if (state.lastLayout) {
-          const pos = window.PS.Renderer.getSlotPos(state.lastLayout, r, s, state.sectors, state.ringAngles[r] || 0);
-          window.PS.VFX.spawnIceShatter(pos.x, pos.y);
-        }
-      });
-      window.PS.Audio.shatter();
-      computeActiveRays();
-    }
+    bubble.textContent = t(msgKey);
   }
 
-  // 旋转某环整数步（steps > 0 顺时针，< 0 逆时针）
-  function rotateRingData(r, steps) {
-    const sectors = state.sectors;
-    const norm = ((steps % sectors) + sectors) % sectors;
-    if (norm === 0) return;
-    const oldRow = state.grid[r];
-    const newRow = Array(sectors);
-    for (let s = 0; s < sectors; s++) {
-      newRow[(s + norm) % sectors] = oldRow[s];
-    }
-    state.grid[r] = newRow;
-    computeActiveRays();
-  }
-
-  // ================== 关卡加载与订单管理 ==================
+  // ================== 关卡初始化与物理堆叠排布 ==================
   function startLevel(levelNum) {
-    if (failCheckTimeout) {
-      clearTimeout(failCheckTimeout);
-      failCheckTimeout = null;
-    }
+    if (failTimeout) { clearTimeout(failTimeout); failTimeout = null; }
     window.PS.VFX.clear();
 
     const data = window.PS.Levels.getLevel(levelNum);
+    const layout = window.PS.Renderer.getLayout(canvasW, canvasH);
+    state.lastLayout = layout;
+
     state.levelNum = data.id;
-    state.rings = data.rings;
-    state.sectors = data.sectors;
-    state.numColors = data.numColors;
-    state.grid = data.grid.map(row => row.map(cell => (cell ? { ...cell } : null)));
-    state.ringAngles = Array(data.rings).fill(0);
     state.orderQueue = [...data.orders];
     state.activeOrders = [null, null];
     state.dock = [];
     state.maxDockSlots = 4;
     state.fifthSlotUnlocked = false;
+    state.freeShakeLeft = 1;
+    state.totalToys = data.toyTypes.length;
+    state.clearedToys = 0;
+    state.ball = null;
+    state.isAiming = false;
+    state.aimAngle = -Math.PI / 2;
+    state.aimTrace = null;
+    state.fever = levelNum === 1 ? 35 : 0; // 第1关自带部分能量，让新手很快尝到彩虹穿甲炮的爽感！
+    state.megaReady = false;
     state.pendingFlights = 0;
-    state.dragRing = -1;
-    state.hint = null;
-    state.tutorialMode = data.tutorial || 'none';
-    state.beatRate = data.beatRate || '85.0';
     state.status = 'playing';
+    state.beatRate = data.beatRate;
     state.doubleClaimed = false;
+    state.mascotMood = 'idle';
 
-    // 统计本关需要消除的晶核总数
-    let total = 0;
-    for (let r = 0; r < state.rings; r++) {
-      for (let s = 0; s < state.sectors; s++) {
-        const c = state.grid[r][s];
-        if (c && (c.type === 'gem' || c.type === 'wild')) total++;
-      }
-    }
-    state.totalGems = total;
-    state.clearedGems = 0;
+    // 将所有 3D 玩具以饱满蜂窝交错方式摆入玻璃箱中上部（物理自然微晃聚拢）
+    const toys = [];
+    const r = data.toyRadius;
+    const cols = Math.max(4, Math.floor((layout.boxW - 24) / (r * 2.04)));
+    const startX = layout.boxX + (layout.boxW - (cols - 1) * r * 2.04) * 0.5;
 
-    // 填充初始 2 个顶部订单匣
+    data.toyTypes.forEach((type, idx) => {
+      const row = Math.floor(idx / cols);
+      const col = idx % cols;
+      const offsetX = (row % 2 === 1) ? r * 0.72 : -r * 0.25;
+      const jitterX = (Math.sin(idx * 17.3) * 4);
+      const x = Math.max(layout.boxX + r + 6, Math.min(layout.boxRight - r - 6, startX + col * r * 2.02 + offsetX + jitterX));
+      const y = layout.boxY + r + 10 + row * (r * 1.88);
+      toys.push({
+        id: state.nextToyId++,
+        type,
+        x, y,
+        vx: (Math.random() - 0.5) * 35,
+        vy: -20 - Math.random() * 20,
+        r,
+        angle: (Math.random() - 0.5) * 0.22,
+        vrot: 0,
+        sx: 1,
+        sy: 1
+      });
+    });
+
+    state.toys = toys;
+    // 在箱子中下两侧布置 2 个 Q 弹星光弹力柱（撞击加速 + 能量 +1弹跳！）
+    const bumperY = layout.boxY + layout.boxH * 0.74;
+    state.bumpers = [
+      { x: layout.boxX + layout.boxW * 0.22, y: bumperY, r: 17, hitAnim: 0 },
+      { x: layout.boxX + layout.boxW * 0.78, y: bumperY, r: 17, hitAnim: 0 }
+    ];
+    // 预结算 20 步物理，让开局箱内玩具严密 Q 弹不重叠
+    for (let i = 0; i < 20; i++) stepToyPhysics(0.016, layout);
+
     refillActiveOrders();
-    computeActiveRays();
-
-    // 第 1 关自动设置清晰新手指引
-    if (state.tutorialMode === 'spin_align') {
-      state.hint = { type: 'spin', ring: state.rings - 1, dir: -1 };
-      showBanner(t('tutSpin'));
-    } else if (state.tutorialMode === 'prism') {
-      showBanner(t('tutPrism'));
-    } else if (state.tutorialMode === 'freeze') {
-      showBanner(t('tutFreeze'));
-    } else {
-      hideBanner();
-    }
-
     hideAllModals();
+
+    if (data.tutorial === 'aim') showBanner(t('tutAim'));
+    else if (data.tutorial === 'bank') showBanner(t('tutBank'));
+    else hideBanner();
+
     renderHudUI();
+    updateMascotUI();
   }
 
   function refillActiveOrders() {
     for (let i = 0; i < 2; i++) {
       if (!state.activeOrders[i] && state.orderQueue.length > 0) {
-        const nextColor = state.orderQueue.shift();
         state.activeOrders[i] = {
           uid: state.nextOrderUid++,
-          color: nextColor,
+          type: state.orderQueue.shift(),
           filled: 0,
           incoming: 0
         };
@@ -278,28 +200,24 @@ window.PS.Game = (() => {
     }
   }
 
-  // 查找顶部能接收某颜色/万能晶核的订单槽位索引
-  function findMatchingOrderSlot(color, isWild) {
-    let bestIdx = -1;
-    let bestProgress = -1;
+  function findMatchingOrderSlot(type) {
+    let best = -1;
+    let bestProg = -1;
     for (let i = 0; i < 2; i++) {
       const ord = state.activeOrders[i];
-      if (!ord) continue;
+      if (!ord || ord.type !== type) continue;
       if (ord.filled + ord.incoming >= 3) continue;
-      if (isWild || ord.color === color) {
-        const prog = ord.filled + ord.incoming;
-        if (prog > bestProgress) {
-          bestProgress = prog;
-          bestIdx = i;
-        }
+      const prog = ord.filled + ord.incoming;
+      if (prog > bestProg) {
+        bestProg = prog;
+        best = i;
       }
     }
-    return bestIdx;
+    return best;
   }
 
-  // 获取 DOM 元素在 Canvas 坐标系内的中心位置（用于精准飞行终点）
   function getDomCenterInCanvas(el) {
-    if (!el) return { x: canvasW * 0.5, y: 20 };
+    if (!el) return { x: canvasW * 0.5, y: 12 };
     const cRect = canvas.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
     return {
@@ -308,117 +226,458 @@ window.PS.Game = (() => {
     };
   }
 
-  // 触发采集某条射线上的晶核
-  function triggerRayHarvest(ray) {
-    if (state.status !== 'playing') return;
-    const theme = getTheme();
-    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH, state.rings);
+  // ================== 2D 浮力堆叠与弹性碰撞物理引擎 ==================
+  function stepToyPhysics(dt, layout) {
+    const toys = state.toys;
+    const minX = layout.boxX + 4;
+    const maxX = layout.boxRight - 4;
+    const minY = layout.boxY + 4;
+    const maxY = layout.boxBottom - 6;
 
-    // 取消当前指引
-    if (state.hint) {
-      state.hint = null;
-      if (state.tutorialMode === 'spin_align') {
-        state.tutorialMode = 'none';
-        hideBanner();
+    // 柔和向上浮力（让所有 3D 玩具聚在玻璃箱上半区，底部自然空出广阔弹射走廊！）
+    const buoyancy = -240;
+
+    for (let i = 0; i < toys.length; i++) {
+      const a = toys[i];
+      a.vy += buoyancy * dt;
+      // 柔和水平居中微拉力，避免全部卡在最边角
+      const centerPull = (layout.cannonX - a.x) * 0.14;
+      a.vx += centerPull * dt;
+
+      // 空气阻尼
+      const damp = Math.pow(0.08, dt);
+      a.vx *= damp;
+      a.vy *= damp;
+      a.vrot *= Math.pow(0.06, dt);
+
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.angle += a.vrot * dt;
+      // 慢慢回正角度让小动物脸部始终清晰可读
+      a.angle *= Math.pow(0.28, dt);
+
+      // Q 弹形变弹簧回弹
+      a.sx += (1 - a.sx) * Math.min(1, dt * 14);
+      a.sy += (1 - a.sy) * Math.min(1, dt * 14);
+
+      // 边界碰撞
+      if (a.x - a.r < minX) { a.x = minX + a.r; a.vx = Math.abs(a.vx) * 0.5; }
+      if (a.x + a.r > maxX) { a.x = maxX - a.r; a.vx = -Math.abs(a.vx) * 0.5; }
+      if (a.y - a.r < minY) { a.y = minY + a.r; a.vy = Math.abs(a.vy) * 0.35; }
+      if (a.y + a.r > maxY) { a.y = maxY - a.r; a.vy = -Math.abs(a.vy) * 0.5; }
+    }
+
+    // 3 轮圆形刚体碰撞分离，保证绝不穿模重叠且手感紧实 Q 弹
+    for (let iter = 0; iter < 3; iter++) {
+      for (let i = 0; i < toys.length; i++) {
+        const a = toys[i];
+        for (let j = i + 1; j < toys.length; j++) {
+          const b = toys[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const minDist = a.r + b.r + 1.2;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < minDist * minDist) {
+            const dist = Math.sqrt(d2) || 0.001;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            const overlap = (minDist - dist) * 0.52;
+            a.x -= nx * overlap;
+            a.y -= ny * overlap;
+            b.x += nx * overlap;
+            b.y += ny * overlap;
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const velAlongNormal = rvx * nx + rvy * ny;
+            if (velAlongNormal < 0) {
+              const imp = -velAlongNormal * 0.55;
+              a.vx -= imp * nx;
+              a.vy -= imp * ny;
+              b.vx += imp * nx;
+              b.vy += imp * ny;
+            }
+          }
+        }
       }
     }
+  }
 
-    const chainLen = ray.gems.length;
-    const rayColorObj = ray.color >= 0 ? theme.colors[ray.color] : { hex: '#ffe169', light: '#ffffff', glow: 'rgba(255,225,105,0.8)' };
+  // ================== 精准射线追踪（2 次墙壁镜面反射瞄准预览） ==================
+  function computeAimTrace(angle, layout) {
+    const startX = layout.cannonX + Math.cos(angle) * 32;
+    const startY = layout.cannonY + Math.sin(angle) * 32;
+    const ballR = state.megaReady ? 16 : 12;
 
-    // 1. 若 >= 2 颗，触发震撼的折光激光束特效！
-    if (chainLen >= 2) {
-      const pts = ray.pathNodes.map(n => window.PS.Renderer.getSlotPos(layout, n.r, n.s, state.sectors, state.ringAngles[n.r] || 0));
-      window.PS.VFX.spawnBeam(pts, rayColorObj.hex, rayColorObj.glow);
-      window.PS.VFX.triggerShake(ray.hasRefract ? 8 : 5 + chainLen, 0.24);
-      window.PS.Audio.beam(chainLen, ray.hasRefract);
-      if (ray.hasRefract) window.PS.Audio.refract();
+    let x = startX;
+    let y = startY;
+    let dx = Math.cos(angle);
+    let dy = Math.sin(angle);
+    const pts = [{ x, y }];
+    let hitToy = null;
+    let bounces = 0;
+    const maxBounces = 2;
+    const stepLen = 5;
 
-      const midPt = pts[Math.floor(pts.length / 2)];
-      const label = ray.hasRefract
-        ? t('comboRefract', { n: chainLen })
-        : t('comboPierce', { n: chainLen });
-      window.PS.VFX.spawnFloatingText(midPt.x, midPt.y - 18, label, theme.palette.accentStrong, 1.15);
-    } else {
-      const g0 = ray.gems[0];
-      const pos0 = window.PS.Renderer.getSlotPos(layout, g0.r, g0.s, state.sectors, state.ringAngles[g0.r] || 0);
-      window.PS.VFX.spawnBurst(pos0.x, pos0.y, rayColorObj.hex, 12, 0.85);
-      window.PS.Audio.pluck(Math.max(0, ray.color), 0);
-    }
+    const minX = layout.boxX + ballR + 3;
+    const maxX = layout.boxRight - ballR - 3;
+    const minY = layout.boxY + ballR + 3;
 
-    // 2. 破冰检测：相邻同环 / 同轴 / 射线末端顶到的冰封全部震碎
-    const iceToShatter = new Map();
-    ray.blockingIce.forEach(p => iceToShatter.set(`${p.r},${p.s}`, p));
-    ray.gems.forEach(({ r, s }) => {
-      const neighbors = [
-        { r, s: (s + 1) % state.sectors },
-        { r, s: (s - 1 + state.sectors) % state.sectors },
-        { r: r + 1, s },
-        { r: r - 1, s }
-      ];
-      neighbors.forEach(nb => {
-        if (nb.r >= 0 && nb.r < state.rings) {
-          const nc = state.grid[nb.r][nb.s];
-          if (nc && nc.frozen) iceToShatter.set(`${nb.r},${nb.s}`, nb);
+    for (let s = 0; s < 170; s++) {
+      x += dx * stepLen;
+      y += dy * stepLen;
+
+      if (x <= minX) {
+        x = minX;
+        dx = Math.abs(dx);
+        pts.push({ x, y });
+        bounces++;
+        if (bounces > maxBounces) break;
+      } else if (x >= maxX) {
+        x = maxX;
+        dx = -Math.abs(dx);
+        pts.push({ x, y });
+        bounces++;
+        if (bounces > maxBounces) break;
+      }
+      if (y <= minY) {
+        y = minY;
+        dy = Math.abs(dy);
+        pts.push({ x, y });
+        bounces++;
+        if (bounces > maxBounces) break;
+      }
+      if (y > layout.boxBottom + 24 && dy > 0) break;
+
+      // 检测是否命中某只 3D 玩具（非穿甲炮时在第一只命中停止并锁定高亮！）
+      if (!state.megaReady) {
+        for (let i = 0; i < state.toys.length; i++) {
+          const toy = state.toys[i];
+          const dist = Math.hypot(x - toy.x, y - toy.y);
+          if (dist <= toy.r + ballR * 0.85) {
+            hitToy = toy;
+            pts.push({ x, y });
+            return { points: pts, hitToy };
+          }
         }
-      });
-    });
-
-    if (iceToShatter.size > 0) {
-      window.PS.Audio.shatter();
-      iceToShatter.forEach(({ r, s }) => {
-        const cell = state.grid[r][s];
-        if (cell && cell.frozen) {
-          cell.frozen = false;
-          const pos = window.PS.Renderer.getSlotPos(layout, r, s, state.sectors, state.ringAngles[r] || 0);
-          window.PS.VFX.spawnIceShatter(pos.x, pos.y);
-          window.PS.VFX.spawnFloatingText(pos.x, pos.y - 12, t('shatterText'), '#a6f0ff', 0.92);
-        }
-      });
+      }
     }
+    pts.push({ x, y });
+    return { points: pts, hitToy };
+  }
 
-    // 3. 逐颗起飞前往顶部订单匣或底部暂存槽
-    ray.gems.forEach(({ r, s, cell }, idx) => {
-      const pos = window.PS.Renderer.getSlotPos(layout, r, s, state.sectors, state.ringAngles[r] || 0);
-      state.grid[r][s] = null;
-      state.clearedGems++;
+  // ================== 发射弹珠 & 高爽感连弹收割 ==================
+  function fireBall(angle) {
+    if (state.ball || state.status !== 'playing') return;
+    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH);
+    const isMega = state.megaReady;
+    const speed = isMega ? 1050 : 940;
 
-      const isWild = cell.type === 'wild';
-      const colorIdx = isWild ? -1 : cell.color;
-      const colorObj = isWild ? { hex: '#ffe169', light: '#ffffff' } : theme.colors[colorIdx];
+    state.megaReady = false;
+    if (isMega) state.fever = 0;
+    state.cannonRecoil = 1;
+    hideBanner();
 
-      // 延迟 45ms 错落起飞更有连珠快感
-      setTimeout(() => {
-        dispatchGemToTarget(pos.x, pos.y, colorIdx, isWild, colorObj);
-      }, idx * 45);
-    });
+    state.ball = {
+      x: layout.cannonX + Math.cos(angle) * 32,
+      y: layout.cannonY + Math.sin(angle) * 32,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      r: isMega ? 17 : 13,
+      isMega,
+      lockedType: -1,
+      combo: 0,
+      bouncesLeft: isMega ? 2 : 6, // 基础 6 次弹跳，每次同款命中额外 +2！
+      lastPopX: 0,
+      lastPopY: 0,
+      trail: [],
+      age: 0
+    };
 
-    ensureNotIceLocked();
-    computeActiveRays();
+    window.PS.Audio.shoot(isMega);
+    window.PS.VFX.spawnPopBurst(state.ball.x, state.ball.y, isMega ? '#ffcf26' : getTheme().palette.accent, isMega ? 22 : 10, 0.7);
+    if (isMega) {
+      window.PS.VFX.triggerShake(7, 0.22);
+      window.PS.VFX.spawnFloatingText(layout.cannonX, layout.cannonY - 46, t('megaText'), '#ff4d94', 1.15);
+    }
     renderHudUI();
   }
 
-  // 把采集下来的晶核分配到顶部订单匣或底部暂存槽
-  function dispatchGemToTarget(startX, startY, colorIdx, isWild, colorObj) {
-    const orderSlot = findMatchingOrderSlot(colorIdx, isWild);
+  function stepBallPhysics(dt, layout) {
+    const ball = state.ball;
+    if (!ball) return;
+    ball.age += dt;
+
+    const subSteps = 6;
+    const sdt = dt / subSteps;
+    const minX = layout.boxX + ball.r + 3;
+    const maxX = layout.boxRight - ball.r - 3;
+    const minY = layout.boxY + ball.r + 3;
+    const theme = getTheme();
+
+    for (let step = 0; step < subSteps; step++) {
+      ball.x += ball.vx * sdt;
+      ball.y += ball.vy * sdt;
+
+      // 墙壁弹性反弹
+      let wallHit = false;
+      if (ball.x <= minX) { ball.x = minX; ball.vx = Math.abs(ball.vx); wallHit = true; }
+      else if (ball.x >= maxX) { ball.x = maxX; ball.vx = -Math.abs(ball.vx); wallHit = true; }
+      if (ball.y <= minY) { ball.y = minY; ball.vy = Math.abs(ball.vy); wallHit = true; }
+
+      if (wallHit) {
+        ball.bouncesLeft--;
+        window.PS.Audio.wallBounce();
+        window.PS.VFX.spawnRing(ball.x, ball.y, '#ffffff', 32, 0.22);
+        if (ball.bouncesLeft < 0) {
+          endBallFlight();
+          return;
+        }
+      }
+
+      // 回到箱底消失（允许发出去的前 0.12s 从箱口进入）
+      if (ball.age > 0.12 && ball.y > layout.boxBottom + 10 && ball.vy > 0) {
+        endBallFlight();
+        return;
+      }
+      if (ball.age > 2.8) {
+        endBallFlight();
+        return;
+      }
+
+      // 检测与糖果星光弹力柱碰撞（加速反弹 + 奖励能量 +1弹跳！）
+      for (let b = 0; b < state.bumpers.length; b++) {
+        const bp = state.bumpers[b];
+        const bdx = ball.x - bp.x;
+        const bdy = ball.y - bp.y;
+        const bMin = ball.r + bp.r;
+        if (bdx * bdx + bdy * bdy <= bMin * bMin) {
+          const bd = Math.hypot(bdx, bdy) || 0.001;
+          const bnx = bdx / bd;
+          const bny = bdy / bd;
+          const bdot = ball.vx * bnx + ball.vy * bny;
+          if (bdot < 0) {
+            ball.vx -= 2 * bdot * bnx;
+            ball.vy -= 2 * bdot * bny;
+          }
+          ball.x = bp.x + bnx * (bMin + 1.5);
+          ball.y = bp.y + bny * (bMin + 1.5);
+          bp.hitAnim = 1;
+          ball.bouncesLeft = Math.min(12, ball.bouncesLeft + 1);
+          addFever(8);
+          window.PS.Audio.popCombo(4);
+          window.PS.VFX.spawnPopBurst(bp.x, bp.y, '#ffe052', 12, 0.85);
+          window.PS.VFX.spawnFloatingText(bp.x, bp.y - 22, '+1⚡', '#ff9a3c', 0.92);
+        }
+      }
+
+      // 检测与所有 3D 玩具碰撞
+      const wantedTypes = new Set(state.activeOrders.filter(Boolean).map(o => o.type));
+
+      for (let i = state.toys.length - 1; i >= 0; i--) {
+        const toy = state.toys[i];
+        const dx = ball.x - toy.x;
+        const dy = ball.y - toy.y;
+        const hitDist = ball.r + toy.r;
+        const d2 = dx * dx + dy * dy;
+
+        if (d2 <= hitDist * hitDist) {
+          const dist = Math.sqrt(d2) || 0.001;
+          const nx = dx / dist;
+          const ny = dy / dist;
+
+          if (ball.isMega) {
+            // === 🔥 彩虹穿甲炮：穿透一切阻挡，沿途狂收所有订单目标，把其余玩具轰飞 ===
+            if (wantedTypes.has(toy.type) || state.toys.length <= 3) {
+              harvestToyFromBox(i, ball);
+              applyRadialBlast(toy.x, toy.y, 140, 420);
+            } else {
+              // 把杂物狠狠掀飞
+              toy.vx -= nx * 560;
+              toy.vy -= ny * 560;
+              toy.vrot += (Math.random() - 0.5) * 16;
+              toy.sx = 1.28;
+              toy.sy = 0.74;
+              window.PS.Audio.toyBump();
+              window.PS.VFX.spawnRing(toy.x, toy.y, '#ffcf26', 34, 0.22);
+            }
+          } else {
+            // === 普通弹珠：首撞锁频 + 同款疯狂连弹收割 + 异款弹飞不误收！ ===
+            const isFirstLock = ball.lockedType === -1;
+            const isSameType = isFirstLock || ball.lockedType === toy.type;
+
+            // 先计算真实法线反弹速度
+            const dot = ball.vx * nx + ball.vy * ny;
+            if (dot < 0) {
+              ball.vx -= 2 * dot * nx;
+              ball.vy -= 2 * dot * ny;
+            }
+            ball.x = toy.x + nx * (hitDist + 1);
+            ball.y = toy.y + ny * (hitDist + 1);
+
+            if (isSameType) {
+              ball.lockedType = toy.type;
+              // 每次同款命中额外奖励 +2 次弹跳，爽到连环停不下来！
+              if (!isFirstLock) ball.bouncesLeft = Math.min(12, ball.bouncesLeft + 2);
+              harvestToyFromBox(i, ball);
+              applyRadialBlast(toy.x, toy.y, 135, 360);
+
+              // 轻微智能磁吸微调（让弹珠有更高概率滑向视野中下一只同款玩具，大幅提升爽感！）
+              steerSlightlyTowardNextSame(ball, toy.type);
+            } else {
+              // 异款碰撞：绝不误收占槽！而是大力把障碍撞飞搅动堆叠！
+              ball.bouncesLeft--;
+              toy.vx -= nx * 460;
+              toy.vy -= ny * 460;
+              toy.vrot += (Math.random() - 0.5) * 14;
+              toy.sx = 1.28;
+              toy.sy = 0.75;
+              window.PS.Audio.toyBump();
+              window.PS.VFX.spawnPopBurst(toy.x + nx * toy.r, toy.y + ny * toy.r, '#ffffff', 6, 0.5);
+
+              if (ball.bouncesLeft < 0) {
+                endBallFlight();
+                return;
+              }
+            }
+            break; // 单次 sub-step 最多处理一次刚体反弹
+          }
+        }
+      }
+    }
+
+    // 记录拖尾
+    ball.trail.push({ x: ball.x, y: ball.y });
+    if (ball.trail.length > 12) ball.trail.shift();
+  }
+
+  // 轻微隐形手感辅助（Aim Assist）：同款命中反弹后若附近 32° 锥角内有另一只同款，轻轻吸附过去，制造超级爽的多连击！
+  function steerSlightlyTowardNextSame(ball, targetType) {
+    const speed = Math.hypot(ball.vx, ball.vy) || 940;
+    const curAng = Math.atan2(ball.vy, ball.vx);
+    let bestToy = null;
+    let bestDiff = 0.58; // ~33 度辅助锥角
+
+    state.toys.forEach(toy => {
+      if (toy.type !== targetType) return;
+      const a = Math.atan2(toy.y - ball.y, toy.x - ball.x);
+      let diff = a - curAng;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) < bestDiff) {
+        bestDiff = Math.abs(diff);
+        bestToy = toy;
+      }
+    });
+
+    if (bestToy) {
+      const targetAng = Math.atan2(bestToy.y - ball.y, bestToy.x - ball.x);
+      const blend = curAng + (targetAng - curAng) * 0.65;
+      ball.vx = Math.cos(blend) * speed;
+      ball.vy = Math.sin(blend) * speed;
+    }
+  }
+
+  function applyRadialBlast(cx, cy, radius, power) {
+    state.toys.forEach(toy => {
+      const dx = toy.x - cx;
+      const dy = toy.y - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > 1 && d < radius) {
+        const f = (1 - d / radius) * power;
+        toy.vx += (dx / d) * f;
+        toy.vy += (dy / d) * f;
+        toy.vrot += (Math.random() - 0.5) * 8;
+        toy.sx = 1.18;
+        toy.sy = 0.84;
+      }
+    });
+  }
+
+  function harvestToyFromBox(toyIndex, ball) {
+    const theme = getTheme();
+    const toy = state.toys.splice(toyIndex, 1)[0];
+    const item = theme.items[toy.type];
+    state.clearedToys++;
+
+    ball.combo += 1;
+    const combo = ball.combo;
+
+    // 闪电连击光链
+    if (combo >= 2) {
+      window.PS.VFX.spawnChainLink(ball.lastPopX, ball.lastPopY, toy.x, toy.y, item.color);
+    }
+    ball.lastPopX = toy.x;
+    ball.lastPopY = toy.y;
+
+    // 多巴胺音效 + 粒子 + 打击顿帧 + 狂热能量
+    window.PS.Audio.popCombo(combo);
+    window.PS.VFX.spawnPopBurst(toy.x, toy.y, item.color, combo >= 2 ? 24 : 15, combo >= 2 ? 1.2 : 0.95);
+
+    if (combo >= 2) {
+      window.PS.VFX.triggerHitstop(combo >= 3 ? 0.055 : 0.038);
+      window.PS.VFX.triggerShake(combo >= 3 ? 8 : 5, 0.22);
+      const label = combo >= 3 ? t('oneShotText') : t('comboText', { n: combo });
+      window.PS.VFX.spawnFloatingText(toy.x, toy.y - 20, label, combo >= 3 ? '#ff3b52' : item.color, combo >= 3 ? 1.25 : 1.08);
+      setMascotMood(combo >= 3 ? 'oneshot' : 'combo', 2.2);
+      if (combo >= 3) {
+        save.coins += 15;
+        persistSave();
+      }
+    }
+
+    // 彩虹穿甲炮能量充能（非穿甲炮时积攒）
+    if (!ball.isMega) {
+      const gain = combo >= 3 ? 36 : combo === 2 ? 26 : 12;
+      addFever(gain);
+    }
+
+    // 飞行入顶部订单盒或底部暂存托盘
+    dispatchToyToTarget(toy.x, toy.y, toy.type, toy.r);
+  }
+
+  function addFever(amount) {
+    if (state.megaReady) return;
+    state.fever = Math.min(100, state.fever + amount);
+    if (state.fever >= 100) {
+      state.megaReady = true;
+      window.PS.Audio.trayComplete();
+      showBanner(t('feverReady'));
+    }
+  }
+
+  function endBallFlight() {
+    if (state.ball) {
+      window.PS.VFX.spawnPopBurst(state.ball.x, state.ball.y, '#ffffff', 10, 0.65);
+      state.ball = null;
+      checkGameEndConditions();
+      renderHudUI();
+    }
+  }
+
+  // ================== 订单盒发货与暂存托盘自动回流 ==================
+  function dispatchToyToTarget(sx, sy, type, radius) {
+    const theme = getTheme();
+    const item = theme.items[type];
+    const img = window.PS.Renderer.getSprite(item.sprite);
+    const orderSlot = findMatchingOrderSlot(type);
     state.pendingFlights++;
 
     if (orderSlot !== -1) {
-      const order = state.activeOrders[orderSlot];
-      order.incoming += 1;
-      const orderUid = order.uid;
+      const ord = state.activeOrders[orderSlot];
+      ord.incoming += 1;
+      const uid = ord.uid;
       const trayEl = document.querySelector(`.order-tray[data-slot="${orderSlot}"]`);
       const targetPos = getDomCenterInCanvas(trayEl);
 
-      window.PS.VFX.spawnFlyingGem(startX, startY, targetPos.x, targetPos.y, colorObj, isWild, () => {
+      window.PS.VFX.spawnFlyingToy(sx, sy, targetPos.x, targetPos.y, img, item.color, radius, () => {
         state.pendingFlights = Math.max(0, state.pendingFlights - 1);
-        const curOrd = state.activeOrders[orderSlot];
-        if (curOrd && curOrd.uid === orderUid) {
-          curOrd.incoming = Math.max(0, curOrd.incoming - 1);
-          curOrd.filled += 1;
+        const cur = state.activeOrders[orderSlot];
+        if (cur && cur.uid === uid) {
+          cur.incoming = Math.max(0, cur.incoming - 1);
+          cur.filled += 1;
           pulseElement(trayEl);
-
-          if (curOrd.filled >= 3) {
+          if (cur.filled >= 3) {
             completeOrderSlot(orderSlot, targetPos.x, targetPos.y);
           } else {
             renderHudUI();
@@ -430,27 +689,25 @@ window.PS.Game = (() => {
         }
       });
     } else {
-      // 落入底部暂存槽
-      const dockIndex = state.dock.length;
-      const item = { color: colorIdx, isWild, arriving: true };
-      state.dock.push(item);
+      const dockIdx = state.dock.length;
+      const entry = { type, arriving: true };
+      state.dock.push(entry);
       renderHudUI();
 
-      const slotEl = document.querySelector(`.dock-slot[data-index="${Math.min(dockIndex, state.maxDockSlots - 1)}"]`);
+      const slotEl = document.querySelector(`.dock-slot[data-index="${Math.min(dockIdx, state.maxDockSlots - 1)}"]`);
       const targetPos = getDomCenterInCanvas(slotEl);
 
-      window.PS.VFX.spawnFlyingGem(startX, startY, targetPos.x, targetPos.y, colorObj, isWild, () => {
+      window.PS.VFX.spawnFlyingToy(sx, sy, targetPos.x, targetPos.y, img, item.color, radius, () => {
         state.pendingFlights = Math.max(0, state.pendingFlights - 1);
-        item.arriving = false;
+        entry.arriving = false;
         pulseElement(slotEl);
         renderHudUI();
 
-        // 落地后立即检查新订单是否已需要它，若需要立刻自动回流！
         if (!flushDockToOrders()) {
-          // 如果暂存槽仅剩 1 格，触发温和危机警告与第 5 槽脉冲引导
-          if (state.dock.length === state.maxDockSlots - 1 && !state.fifthSlotUnlocked) {
+          if (state.dock.length >= state.maxDockSlots - 1) {
             window.PS.Audio.dockWarning();
-            showBanner(t('dangerWarn'), true);
+            setMascotMood('danger', 3.0);
+            if (!state.fifthSlotUnlocked) showBanner(t('dangerWarn'), true);
           }
           checkGameEndConditions();
         }
@@ -458,130 +715,185 @@ window.PS.Game = (() => {
     }
   }
 
-  // 顶部订单匣满 3 颗封匣爆发
   function completeOrderSlot(slotIdx, fxX, fxY) {
     const theme = getTheme();
     const ord = state.activeOrders[slotIdx];
-    const colorObj = theme.colors[ord.color] || { hex: '#ffe169' };
+    const item = theme.items[ord.type];
 
-    save.coins += 25;
+    save.coins += 30;
     persistSave();
+    addFever(22);
 
     window.PS.Audio.trayComplete();
-    window.PS.VFX.spawnBurst(fxX, fxY + 12, colorObj.hex, 24, 1.25);
-    window.PS.VFX.spawnShockwave(fxX, fxY + 12, '#ffe47a', 68, 0.42);
-    window.PS.VFX.spawnFloatingText(fxX, Math.max(40, fxY + 26), t('trayDone', { c: 25 }), '#ffe88a', 1.0);
-    window.PS.VFX.triggerShake(4.5, 0.16);
+    window.PS.VFX.spawnPopBurst(fxX, Math.max(24, fxY + 12), item.color, 26, 1.3);
+    window.PS.VFX.spawnFloatingText(fxX, Math.max(46, fxY + 26), t('trayDone', { c: 30 }), '#ff7b00', 1.05);
+    window.PS.VFX.triggerShake(5, 0.18);
 
     state.activeOrders[slotIdx] = null;
     refillActiveOrders();
     renderHudUI();
 
-    // 紧接着让底部暂存槽中匹配新订单的晶核“嗖嗖”自动回流！
     setTimeout(() => {
       flushDockToOrders();
       checkGameEndConditions();
-    }, 110);
+    }, 100);
   }
 
-  // 底部暂存槽自动向顶部新订单匣回流连消
   function flushDockToOrders() {
-    let movedAny = false;
-    const theme = getTheme();
-
+    let moved = false;
     for (let i = state.dock.length - 1; i >= 0; i--) {
-      const item = state.dock[i];
-      if (item.arriving) continue;
-      const matchSlot = findMatchingOrderSlot(item.color, item.isWild);
-      if (matchSlot !== -1) {
-        movedAny = true;
+      const entry = state.dock[i];
+      if (entry.arriving) continue;
+      const slot = findMatchingOrderSlot(entry.type);
+      if (slot !== -1) {
+        moved = true;
         const slotEl = document.querySelector(`.dock-slot[data-index="${i}"]`);
-        const startPos = getDomCenterInCanvas(slotEl);
+        const sp = getDomCenterInCanvas(slotEl);
         state.dock.splice(i, 1);
-
-        const colorObj = item.isWild ? { hex: '#ffe169', light: '#ffffff' } : theme.colors[item.color];
-        window.PS.Audio.pluck(Math.max(0, item.color), 2);
-        dispatchGemToTarget(startPos.x, startPos.y, item.color, item.isWild, colorObj);
+        window.PS.Audio.popCombo(3);
+        dispatchToyToTarget(sp.x, sp.y, entry.type, 20);
       }
     }
-
-    if (movedAny) {
+    if (moved) {
       if (state.dock.length < state.maxDockSlots - 1) hideBanner();
       renderHudUI();
+      updateMascotUI();
     }
-    return movedAny;
+    return moved;
   }
 
   function checkGameEndConditions() {
-    if (state.status !== 'playing') return;
-    if (state.pendingFlights > 0) return;
+    if (state.status !== 'playing' || state.pendingFlights > 0 || state.ball) return;
 
-    // 1. 判定胜利：盘面无剩余 gem/wild 且顶部无未完成订单且暂存槽清空
-    const hasActiveOrders = state.activeOrders.some(Boolean) || state.orderQueue.length > 0;
-    if (state.clearedGems >= state.totalGems && !hasActiveOrders && state.dock.length === 0) {
+    const hasOrders = state.activeOrders.some(Boolean) || state.orderQueue.length > 0;
+    if (state.toys.length === 0 && !hasOrders && state.dock.length === 0) {
       handleVictory();
       return;
     }
 
-    // 2. 判定失败：暂存槽已满，且没有可以自动回流的晶核
-    const hasMatchInDock = state.dock.some(item => !item.arriving && findMatchingOrderSlot(item.color, item.isWild) !== -1);
-    if (state.dock.length >= state.maxDockSlots && !hasMatchInDock) {
-      if (failCheckTimeout) clearTimeout(failCheckTimeout);
-      failCheckTimeout = setTimeout(() => {
-        if (state.status !== 'playing' || state.pendingFlights > 0) return;
+    const canFlush = state.dock.some(it => !it.arriving && findMatchingOrderSlot(it.type) !== -1);
+    if (state.dock.length >= state.maxDockSlots && !canFlush) {
+      if (failTimeout) clearTimeout(failTimeout);
+      failTimeout = setTimeout(() => {
+        if (state.status !== 'playing' || state.pendingFlights > 0 || state.ball) return;
         const stillFull = state.dock.length >= state.maxDockSlots &&
-          !state.dock.some(item => findMatchingOrderSlot(item.color, item.isWild) !== -1);
+          !state.dock.some(it => !it.arriving && findMatchingOrderSlot(it.type) !== -1);
         if (stillFull) handleFail();
-      }, 420);
+      }, 360);
     }
   }
 
   function handleVictory() {
     state.status = 'won';
-    // 盘面上残留的折光棱镜化作星光庆祝消散
-    const layout = state.lastLayout;
-    for (let r = 0; r < state.rings; r++) {
-      for (let s = 0; s < state.sectors; s++) {
-        if (state.grid[r][s]) {
-          if (layout) {
-            const pos = window.PS.Renderer.getSlotPos(layout, r, s, state.sectors, state.ringAngles[r] || 0);
-            window.PS.VFX.spawnBurst(pos.x, pos.y, '#8ef0ff', 14, 1.1);
-          }
-          state.grid[r][s] = null;
-        }
-      }
-    }
-    state.activeRays = [];
-
     save.streak += 1;
-    const baseReward = 60 + state.levelNum * 15;
-    save.coins += baseReward;
-    if (state.levelNum + 1 > save.maxLevel) {
-      save.maxLevel = state.levelNum + 1;
-    }
+    const reward = 80 + state.levelNum * 20;
+    save.coins += reward;
+    if (state.levelNum + 1 > save.maxLevel) save.maxLevel = state.levelNum + 1;
     save.level = state.levelNum + 1;
     persistSave();
 
     window.PS.Audio.victory();
     window.PS.VFX.spawnConfetti(canvasW, canvasH);
+    setMascotMood('oneshot', 5);
     renderHudUI();
 
-    setTimeout(() => {
-      showWinModal(baseReward);
-    }, 650);
+    setTimeout(() => showWinModal(reward), 680);
   }
 
   function handleFail() {
     state.status = 'failed';
     window.PS.Audio.fail();
-    const remainPct = Math.max(5, Math.round(((state.totalGems - state.clearedGems + state.dock.length * 0.5) / Math.max(1, state.totalGems)) * 100));
+    setMascotMood('danger', 5);
+    const remainPct = Math.max(6, Math.round(((state.toys.length + state.dock.length * 0.6) / Math.max(1, state.totalToys)) * 100));
     showFailModal(remainPct);
   }
 
-  // ================== IAA 激励道具技能实现 ==================
+  // ================== 高转化 IAA 爽感道具实现 ==================
+  function executeShakeBox() {
+    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH);
+    state.boxShakeTime = 0.55;
+    window.PS.Audio.shakeBox();
+    window.PS.VFX.triggerShake(8, 0.35);
 
-  // 1. 解锁第 5 暂存槽
-  function actionUnlockFifthSlot() {
+    const wantedSet = new Set(state.activeOrders.filter(Boolean).map(o => o.type));
+
+    // 把整箱 3D 玩具剧烈抛甩翻转，并把急需的订单目标玩具推向前排易打区！
+    state.toys.forEach(toy => {
+      toy.vx = (Math.random() - 0.5) * 900;
+      toy.vy = wantedSet.has(toy.type) ? (420 + Math.random() * 280) : (-380 + Math.random() * 350);
+      toy.vrot = (Math.random() - 0.5) * 20;
+      toy.sx = 1.26;
+      toy.sy = 0.76;
+    });
+
+    window.PS.VFX.spawnPopBurst(layout.cannonX, layout.boxY + layout.boxH * 0.45, '#ffcf26', 24, 1.3);
+    renderHudUI();
+  }
+
+  function actionShakeBox() {
+    if (state.status !== 'playing' || state.ball) return;
+    window.PS.Audio.click();
+    if (state.freeShakeLeft > 0) {
+      state.freeShakeLeft -= 1;
+      executeShakeBox();
+    } else {
+      window.PS.IAA.showRewardedVideo('shuffle', getTheme(), executeShakeBox);
+    }
+  }
+
+  function actionMegaBall() {
+    if (state.status !== 'playing' || state.ball) return;
+    window.PS.Audio.click();
+    window.PS.IAA.showRewardedVideo('magnet', getTheme(), () => {
+      state.fever = 100;
+      state.megaReady = true;
+      showBanner(t('feverReady'));
+      window.PS.Audio.trayComplete();
+      renderHudUI();
+    });
+  }
+
+  function actionAutoFill() {
+    if (state.status !== 'playing' || state.ball) return;
+    const targetIdx = state.activeOrders[0] ? 0 : state.activeOrders[1] ? 1 : -1;
+    if (targetIdx === -1) return;
+    window.PS.Audio.click();
+
+    window.PS.IAA.showRewardedVideo('magnet', getTheme(), () => {
+      const ord = state.activeOrders[targetIdx];
+      if (!ord) return;
+      const need = 3 - (ord.filled + ord.incoming);
+      let gathered = 0;
+
+      // 先从暂存托盘吸走
+      for (let i = state.dock.length - 1; i >= 0 && gathered < need; i--) {
+        if (!state.dock[i].arriving && state.dock[i].type === ord.type) {
+          const el = document.querySelector(`.dock-slot[data-index="${i}"]`);
+          const sp = getDomCenterInCanvas(el);
+          state.dock.splice(i, 1);
+          dispatchToyToTarget(sp.x, sp.y, ord.type, 22);
+          gathered++;
+        }
+      }
+      // 再从玻璃箱内旋风吸走
+      for (let i = state.toys.length - 1; i >= 0 && gathered < need; i--) {
+        if (state.toys[i].type === ord.type) {
+          const toy = state.toys.splice(i, 1)[0];
+          state.clearedToys++;
+          const d = gathered * 80;
+          setTimeout(() => {
+            window.PS.Audio.popCombo(3);
+            window.PS.VFX.spawnPopBurst(toy.x, toy.y, getTheme().items[ord.type].color, 18, 1.1);
+            dispatchToyToTarget(toy.x, toy.y, toy.type, toy.r);
+          }, d);
+          gathered++;
+        }
+      }
+      renderHudUI();
+    });
+  }
+
+  function actionUnlockSlot() {
     if (state.fifthSlotUnlocked || state.status !== 'playing') return;
     window.PS.Audio.click();
     window.PS.IAA.showRewardedVideo('unlock_slot', getTheme(), () => {
@@ -589,376 +901,86 @@ window.PS.Game = (() => {
       state.maxDockSlots = 5;
       hideBanner();
       renderHudUI();
-      window.PS.VFX.spawnFloatingText(canvasW * 0.5, canvasH * 0.85, '+1 SLOT UNLOCKED!', '#ffe47a', 1.1);
+      updateMascotUI();
     });
   }
 
-  // 2. 星光吸纳 (Magnet)：直接从暂存槽+盘面凑满当前最急需订单匣
-  function actionMagnet() {
-    if (state.status !== 'playing') return;
-    const targetIdx = state.activeOrders[0] ? 0 : state.activeOrders[1] ? 1 : -1;
-    if (targetIdx === -1) return;
-
-    window.PS.Audio.click();
-    window.PS.IAA.showRewardedVideo('magnet', getTheme(), () => {
-      const ord = state.activeOrders[targetIdx];
-      if (!ord) return;
-      const need = 3 - (ord.filled + ord.incoming);
-      if (need <= 0) return;
-
-      const theme = getTheme();
-      const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH, state.rings);
-      let gathered = 0;
-
-      // 先从暂存槽抽
-      for (let i = state.dock.length - 1; i >= 0 && gathered < need; i--) {
-        const it = state.dock[i];
-        if (!it.arriving && (it.isWild || it.color === ord.color)) {
-          const slotEl = document.querySelector(`.dock-slot[data-index="${i}"]`);
-          const sp = getDomCenterInCanvas(slotEl);
-          state.dock.splice(i, 1);
-          dispatchGemToTarget(sp.x, sp.y, ord.color, it.isWild, theme.colors[ord.color]);
-          gathered++;
-        }
-      }
-
-      // 不足的直接无视层级与冰封从盘面吸出！
-      for (let r = 0; r < state.rings && gathered < need; r++) {
-        for (let s = 0; s < state.sectors && gathered < need; s++) {
-          const cell = state.grid[r][s];
-          if (cell && (cell.type === 'gem' || cell.type === 'wild') && (cell.type === 'wild' || cell.color === ord.color)) {
-            const pos = window.PS.Renderer.getSlotPos(layout, r, s, state.sectors, state.ringAngles[r] || 0);
-            if (cell.frozen) window.PS.VFX.spawnIceShatter(pos.x, pos.y);
-            state.grid[r][s] = null;
-            state.clearedGems++;
-            const delay = gathered * 85;
-            setTimeout(() => {
-              window.PS.Audio.pluck(ord.color, 3);
-              dispatchGemToTarget(pos.x, pos.y, ord.color, cell.type === 'wild', theme.colors[ord.color]);
-            }, delay);
-            gathered++;
-          }
-        }
-      }
-
-      window.PS.VFX.triggerShake(6, 0.2);
-      ensureNotIceLocked();
-      computeActiveRays();
-      renderHudUI();
-    });
-  }
-
-  // 3. 乾坤重排 (Shuffle)：洗牌盘面并智能保证构造一组匹配当前订单的贯通光束！
-  function actionShuffle() {
-    if (state.status !== 'playing') return;
-    window.PS.Audio.click();
-    window.PS.IAA.showRewardedVideo('shuffle', getTheme(), () => {
-      const gemCells = [];
-      const gemPositions = [];
-      for (let r = 0; r < state.rings; r++) {
-        for (let s = 0; s < state.sectors; s++) {
-          const c = state.grid[r][s];
-          if (c && (c.type === 'gem' || c.type === 'wild')) {
-            c.frozen = false; // 净化顺带破冰，体验超值！
-            gemCells.push(c);
-            gemPositions.push({ r, s });
-          }
-        }
-      }
-
-      // 随机打乱
-      for (let i = gemCells.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [gemCells[i], gemCells[j]] = [gemCells[j], gemCells[i]];
-      }
-
-      // 优先挑选当前顶部活跃订单颜色，尽量把 2~3 颗放在同一条扇区形成立即可触发的贯通射线！
-      const priorityColor = state.activeOrders[0] ? state.activeOrders[0].color : -1;
-      if (priorityColor >= 0) {
-        const sameSectorSlots = [];
-        for (let s = 0; s < state.sectors; s++) {
-          const col = [];
-          for (let r = state.rings - 1; r >= 0; r--) {
-            const c = state.grid[r][s];
-            if (c && (c.type === 'gem' || c.type === 'wild')) col.push({ r, s });
-          }
-          if (col.length >= 2) {
-            sameSectorSlots.push(col);
-            break;
-          }
-        }
-        if (sameSectorSlots.length > 0) {
-          const targetCol = sameSectorSlots[0];
-          const matchingIndices = [];
-          gemCells.forEach((g, idx) => {
-            if (g.color === priorityColor || g.type === 'wild') matchingIndices.push(idx);
-          });
-          // 把匹配颜色交换到 targetCol 对应的位置索引中
-          targetCol.forEach((pos, k) => {
-            if (k < matchingIndices.length) {
-              const pIdx = gemPositions.findIndex(gp => gp.r === pos.r && gp.s === pos.s);
-              const mIdx = matchingIndices[k];
-              if (pIdx >= 0 && mIdx >= 0) {
-                [gemCells[pIdx], gemCells[mIdx]] = [gemCells[mIdx], gemCells[pIdx]];
-              }
-            }
-          });
-        }
-      }
-
-      gemPositions.forEach((pos, i) => {
-        state.grid[pos.r][pos.s] = gemCells[i];
-      });
-
-      computeActiveRays();
-      window.PS.Audio.beam(3, true);
-      window.PS.VFX.spawnShockwave(canvasW * 0.5, canvasH * 0.5, getTheme().palette.accentStrong, 150, 0.5);
-      window.PS.VFX.triggerShake(6, 0.22);
-      renderHudUI();
-    });
-  }
-
-  // 4. 灵光指引 (Hint)：免费/低门槛策略提示，搜寻“当前最佳点击”或“旋转某环 1~2 步可得最长贯通”
-  function actionHint() {
-    if (state.status !== 'playing') return;
-    window.PS.Audio.click();
-    const activeColors = new Set(state.activeOrders.filter(Boolean).map(o => o.color));
-
-    // 先看当前盘面有没有现成的 >=2 连共振且匹配订单
-    let bestRay = null;
-    let bestScore = -1;
-    state.activeRays.forEach(ray => {
-      const matchBonus = ray.color === -1 || activeColors.has(ray.color) ? 10 : 0;
-      const sc = ray.gems.length * 6 + matchBonus + (ray.hasRefract ? 4 : 0);
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestRay = ray;
-      }
-    });
-
-    if (bestRay && bestRay.gems.length >= 2) {
-      const g = bestRay.gems[0];
-      state.hint = { type: 'tap', r: g.r, s: g.s };
-      showBanner(t('tutTap'));
-      return;
-    }
-
-    // 尝试模拟旋转每一个环 +1 / -1 / +2 / -2，找能否立刻凑出 >=2 连共振
-    const backup = state.grid.map(row => [...row]);
-    let bestSpin = null;
-    let bestSpinScore = bestScore;
-
-    for (let r = 0; r < state.rings; r++) {
-      for (const step of [-1, 1, -2, 2]) {
-        rotateRingData(r, step);
-        state.activeRays.forEach(ray => {
-          const matchBonus = ray.color === -1 || activeColors.has(ray.color) ? 10 : 0;
-          const sc = ray.gems.length * 6 + matchBonus + (ray.hasRefract ? 5 : 0);
-          if (sc > bestSpinScore) {
-            bestSpinScore = sc;
-            bestSpin = { type: 'spin', ring: r, dir: step > 0 ? 1 : -1 };
-          }
-        });
-        state.grid = backup.map(row => [...row]);
-      }
-    }
-    computeActiveRays();
-
-    if (bestSpin) {
-      state.hint = bestSpin;
-      showBanner(t('tutSpin'));
-    } else if (bestRay) {
-      const g = bestRay.gems[0];
-      state.hint = { type: 'tap', r: g.r, s: g.s };
-      showBanner(t('tutTap'));
-    }
-  }
-
-  // 5. 失败续命复活 (Revive)：清除暂存槽 2 颗并直接转化进活跃订单 / 放回盘面空位
   function actionRevive() {
     window.PS.Audio.click();
     window.PS.IAA.showRewardedVideo('revive', getTheme(), () => {
       hideAllModals();
       state.status = 'playing';
-
-      // 从暂存槽移除最多 2 颗晶核并放回盘面空槽（若无空槽则自动扩展第 5 槽并清除 2 颗为匹配订单）
-      let removed = 0;
-      const toReturn = [];
-      while (state.dock.length > 0 && removed < 2) {
-        toReturn.push(state.dock.pop());
-        removed++;
+      const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH);
+      // 从暂存托盘弹回最多 3 只玩具回玻璃箱顶部 + 赠送一发🔥彩虹穿甲炮！
+      let returned = 0;
+      while (state.dock.length > 0 && returned < 3) {
+        const it = state.dock.pop();
+        state.toys.push({
+          id: state.nextToyId++,
+          type: it.type,
+          x: layout.boxX + 45 + Math.random() * (layout.boxW - 90),
+          y: layout.boxY + 45 + Math.random() * 40,
+          vx: (Math.random() - 0.5) * 180,
+          vy: 140,
+          r: 25,
+          angle: 0,
+          vrot: 0,
+          sx: 1.2,
+          sy: 0.8
+        });
+        state.clearedToys = Math.max(0, state.clearedToys - 1);
+        returned++;
       }
-
-      toReturn.forEach(item => {
-        let placed = false;
-        for (let r = state.rings - 1; r >= 0 && !placed; r--) {
-          for (let s = 0; s < state.sectors && !placed; s++) {
-            if (!state.grid[r][s]) {
-              state.grid[r][s] = item.isWild
-                ? { type: 'wild', color: -1, frozen: false }
-                : { type: 'gem', color: item.color, frozen: false };
-              state.clearedGems = Math.max(0, state.clearedGems - 1);
-              placed = true;
-            }
-          }
-        }
-        if (!placed) {
-          // 盘面极满时，直接扩 5 槽并保留复活优势
-          state.fifthSlotUnlocked = true;
-          state.maxDockSlots = 5;
-        }
-      });
-
-      computeActiveRays();
+      state.fever = 100;
+      state.megaReady = true;
       hideBanner();
+      showBanner(t('feverReady'));
       renderHudUI();
-      window.PS.VFX.spawnShockwave(canvasW * 0.5, canvasH * 0.5, '#52f29c', 135, 0.45);
+      updateMascotUI();
     });
   }
 
-  // ================== 手势拖拽旋转与点击交互 ==================
+  // ================== 极简直觉指向瞄准手势 ==================
   function pointerPos(e) {
     const rect = canvas.getBoundingClientRect();
-    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-    return { x: clientX - rect.left, y: clientY - rect.top };
+    const cx = e.touches ? e.touches[0].clientX : e.clientX;
+    const cy = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: cx - rect.left, y: cy - rect.top };
   }
 
-  function hitTestRing(x, y) {
-    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH, state.rings);
-    const dx = x - layout.cx;
-    const dy = y - layout.cy;
-    const dist = Math.hypot(dx, dy);
-    const angle = Math.atan2(dy, dx);
-
-    if (dist < layout.hubRadius || dist > layout.maxRadius + 14) {
-      return { ring: -1, sector: -1, angle };
-    }
-
-    const r = Math.min(state.rings - 1, Math.max(0, Math.floor((dist - layout.hubRadius) / layout.ringWidth)));
-    const step = (Math.PI * 2) / state.sectors;
-    const relAng = angle - (-Math.PI / 2) - (state.ringAngles[r] || 0);
-    const normAng = ((relAng % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-    const sector = Math.round(normAng / step) % state.sectors;
-    return { ring: r, sector, angle };
+  function updateAimFromPoint(pt) {
+    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH);
+    let ang = Math.atan2(pt.y - layout.cannonY, pt.x - layout.cannonX);
+    // 限制瞄准角在上方扇形 (-166° ~ -14°) 避免往脚底打
+    const minA = -Math.PI + 0.24;
+    const maxA = -0.24;
+    if (ang > 0) ang = pt.x < layout.cannonX ? minA : maxA;
+    ang = Math.max(minA, Math.min(maxA, ang));
+    state.aimAngle = ang;
+    state.aimTrace = computeAimTrace(ang, layout);
   }
 
   function onPointerDown(e) {
-    if (state.status !== 'playing') return;
+    if (state.status !== 'playing' || state.ball) return;
     e.preventDefault();
-    const pt = pointerPos(e);
-    const hit = hitTestRing(pt.x, pt.y);
-    if (hit.ring === -1) return;
-
-    state.dragRing = hit.ring;
-    state.dragStartAngle = hit.angle;
-    state.dragLastAngle = hit.angle;
-    state.dragMovedRad = 0;
-    state.dragStartTime = performance.now();
-    state.dragTargetCell = { r: hit.ring, s: hit.sector };
-  }
-
-  function normalizeAngleDelta(d) {
-    while (d > Math.PI) d -= Math.PI * 2;
-    while (d < -Math.PI) d += Math.PI * 2;
-    return d;
+    state.isAiming = true;
+    updateAimFromPoint(pointerPos(e));
   }
 
   function onPointerMove(e) {
-    if (state.dragRing === -1 || state.status !== 'playing') return;
+    if (!state.isAiming || state.status !== 'playing' || state.ball) return;
     e.preventDefault();
-    const pt = pointerPos(e);
-    const layout = state.lastLayout || window.PS.Renderer.getLayout(canvasW, canvasH, state.rings);
-    const curAng = Math.atan2(pt.y - layout.cy, pt.x - layout.cx);
-    const delta = normalizeAngleDelta(curAng - state.dragLastAngle);
-    state.dragLastAngle = curAng;
-    state.dragMovedRad += Math.abs(delta);
-
-    const r = state.dragRing;
-    state.ringAngles[r] += delta;
-
-    // 每转过半个扇区以上立即棘轮步进 + 实时重算折光共振预览！
-    const step = (Math.PI * 2) / state.sectors;
-    while (state.ringAngles[r] >= step * 0.5) {
-      state.ringAngles[r] -= step;
-      rotateRingData(r, 1);
-      window.PS.Audio.tick(r);
-      checkTutorialAfterSpin();
-    }
-    while (state.ringAngles[r] <= -step * 0.5) {
-      state.ringAngles[r] += step;
-      rotateRingData(r, -1);
-      window.PS.Audio.tick(r);
-      checkTutorialAfterSpin();
-    }
-  }
-
-  function checkTutorialAfterSpin() {
-    if (state.tutorialMode === 'spin_align') {
-      const bigRay = state.activeRays.find(ray => ray.gems.length >= 2);
-      if (bigRay) {
-        const g = bigRay.gems[0];
-        state.hint = { type: 'tap', r: g.r, s: g.s };
-        showBanner(t('tutTap'));
-      }
-    }
+    updateAimFromPoint(pointerPos(e));
   }
 
   function onPointerUp() {
-    if (state.dragRing === -1) return;
-    const r = state.dragRing;
-    const moved = state.dragMovedRad;
-    const target = state.dragTargetCell;
-    state.dragRing = -1;
-    state.dragTargetCell = null;
-
-    // 移动角度小于 6 度判定为“点击采集”
-    if (moved < 0.11 && target) {
-      handleCellTap(target.r, target.s);
-    } else {
-      window.PS.Audio.snap();
-    }
+    if (!state.isAiming) return;
+    state.isAiming = false;
+    state.aimTrace = null;
+    fireBall(state.aimAngle);
   }
 
-  // 桌面端鼠标滚轮直接轻旋鼠标所在的同心环！
-  function onWheel(e) {
-    if (state.status !== 'playing') return;
-    e.preventDefault();
-    const pt = pointerPos(e);
-    const hit = hitTestRing(pt.x, pt.y);
-    if (hit.ring === -1) return;
-    const dir = e.deltaY > 0 ? 1 : -1;
-    const step = (Math.PI * 2) / state.sectors;
-    rotateRingData(hit.ring, dir);
-    state.ringAngles[hit.ring] -= dir * step * 0.65; // 带回弹动画
-    window.PS.Audio.tick(hit.ring);
-    checkTutorialAfterSpin();
-  }
-
-  function handleCellTap(r, s) {
-    const cell = state.grid[r][s];
-    if (!cell) return;
-
-    // 查找包含该晶核（或折光棱镜）的活跃射线
-    const ray = state.activeRays.find(ry =>
-      ry.gems.some(g => g.r === r && g.s === s) ||
-      ry.prisms.some(p => p.r === r && p.s === s)
-    );
-
-    if (ray) {
-      triggerRayHarvest(ray);
-    } else {
-      // 被外层异色遮挡或冰封：给一个清晰轻微震动与视觉提示
-      window.PS.Audio.dockWarning();
-      window.PS.VFX.triggerShake(2.5, 0.12);
-      if (state.lastLayout) {
-        const pos = window.PS.Renderer.getSlotPos(state.lastLayout, r, s, state.sectors, state.ringAngles[r] || 0);
-        window.PS.VFX.spawnShockwave(pos.x, pos.y, '#ff7373', 28, 0.25);
-      }
-    }
-  }
-
-  // ================== DOM UI 同步与三市场主题切换 ==================
+  // ================== DOM UI 同步与三市场切换 ==================
   function pulseElement(el) {
     if (!el) return;
     el.classList.remove('pop-bump');
@@ -984,46 +1006,35 @@ window.PS.Game = (() => {
     persistSave();
     const theme = getTheme();
     window.PS.Audio.setTheme(themeId);
+    window.PS.Renderer.preloadThemeSprites(theme);
 
     const root = document.documentElement;
     root.style.setProperty('--accent', theme.palette.accent);
     root.style.setProperty('--accent-strong', theme.palette.accentStrong);
-    root.style.setProperty('--accent-glow', theme.palette.accentGlow);
-    root.style.setProperty('--panel-bg', theme.palette.panelBg);
-    root.style.setProperty('--panel-border', theme.palette.panelBorder);
-    root.style.setProperty('--text-primary', theme.palette.textPrimary);
+    root.style.setProperty('--accent-soft', theme.palette.accentSoft);
+    root.style.setProperty('--text-dark', theme.palette.textDark);
     root.style.setProperty('--text-muted', theme.palette.textMuted);
     root.style.setProperty('--font-main', theme.fontFamily);
 
     const frame = document.getElementById('app-frame');
-    frame.style.backgroundImage = `linear-gradient(180deg, ${theme.palette.vignette}, rgba(5,8,18,0.42), ${theme.palette.vignette}), url('${theme.bgImage}')`;
+    frame.style.backgroundImage = `${theme.bgTint}, url('${theme.bgImage}')`;
 
-    // 更新市场切换按钮高亮
     document.querySelectorAll('.market-pill').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.market === themeId);
     });
 
     document.getElementById('brand-title').textContent = theme.title;
-    document.getElementById('brand-sub').textContent = theme.subtitle;
-
-    // 刷新文案与界面
-    if (state.tutorialMode === 'spin_align' && state.hint) {
-      showBanner(state.hint.type === 'tap' ? t('tutTap') : t('tutSpin'));
-    } else if (state.tutorialMode === 'prism') {
-      showBanner(t('tutPrism'));
-    } else if (state.tutorialMode === 'freeze') {
-      showBanner(t('tutFreeze'));
-    }
+    document.getElementById('mascot-img').src = theme.mascotSprite;
 
     renderHudUI();
+    updateMascotUI();
   }
 
   function renderHudUI() {
     const theme = getTheme();
-
-    // 顶部关卡、金币、连胜
     document.getElementById('hud-level').textContent = t('level', { n: state.levelNum });
     document.getElementById('hud-coins').textContent = save.coins;
+
     const streakEl = document.getElementById('hud-streak');
     if (save.streak >= 2) {
       streakEl.textContent = t('streakBadge', { n: save.streak });
@@ -1034,119 +1045,115 @@ window.PS.Game = (() => {
 
     document.getElementById('btn-collection-label').textContent = t('collectionBtn');
     document.getElementById('btn-iaa-label').textContent = t('iaaBtn');
-    document.getElementById('orders-label').textContent = t('ordersTitle');
-    document.getElementById('dock-label').textContent = t('dockTitle');
+    document.getElementById('btn-mute').textContent = save.muted ? '🔇' : '🔊';
 
-    // 音效图标
-    const muteBtn = document.getElementById('btn-mute');
-    muteBtn.textContent = save.muted ? '🔇' : '🔊';
-
-    // 顶部 2 个活跃订单匣 + 1 个下轮预告
+    // 顶部 2 个 3D 精灵订单礼盒 + 剩余箱数
     for (let i = 0; i < 2; i++) {
       const el = document.querySelector(`.order-tray[data-slot="${i}"]`);
       const ord = state.activeOrders[i];
       if (!ord) {
         el.innerHTML = `<div class="tray-empty">✨</div>`;
-        el.style.borderColor = 'rgba(255,255,255,0.12)';
-        el.style.boxShadow = 'none';
+        el.style.borderColor = 'rgba(255,255,255,0.8)';
         continue;
       }
-      const c = theme.colors[ord.color];
-      el.style.borderColor = c.hex;
-      el.style.boxShadow = `0 0 18px ${c.glow}`;
-
-      let dotsHtml = '';
+      const item = theme.items[ord.type];
+      el.style.borderColor = item.color;
+      let dots = '';
       for (let d = 0; d < 3; d++) {
         const filled = d < ord.filled;
-        dotsHtml += `<span class="tray-orb ${filled ? 'filled' : ''}" style="--orb-hex:${c.hex};--orb-light:${c.light};--orb-dark:${c.dark};"></span>`;
+        dots += `<span class="tray-slot-dot ${filled ? 'filled' : ''}" style="--dot-c:${item.color};">${filled ? `<img src="${item.sprite}" alt="" />` : ''}</span>`;
       }
       el.innerHTML = `
-        <div class="tray-header">
-          <span class="tray-swatch" style="background:${c.hex};box-shadow:0 0 8px ${c.hex};"></span>
-          <span class="tray-name">${c.name}</span>
-          <span class="tray-count">${ord.filled}/3</span>
+        <div class="tray-top">
+          <img class="tray-icon" src="${item.sprite}" alt="${item.name}" />
+          <span class="tray-name">${item.name}</span>
+          <span class="tray-count" style="color:${item.color};">${ord.filled}/3</span>
         </div>
-        <div class="tray-orbs">${dotsHtml}</div>
+        <div class="tray-dots">${dots}</div>
       `;
     }
 
-    // 下轮预告
+    // 右侧剩余订单数
     const nextEl = document.getElementById('order-next-preview');
     if (state.orderQueue.length > 0) {
-      const nc = theme.colors[state.orderQueue[0]];
+      const ni = theme.items[state.orderQueue[0]];
       nextEl.innerHTML = `
-        <span class="next-tag">${t('nextOrder')}</span>
-        <span class="next-orb" style="background:radial-gradient(circle at 30% 30%, ${nc.light}, ${nc.hex}, ${nc.dark});"></span>
+        <img class="next-sprite" src="${ni.sprite}" alt="" />
         <span class="next-rem">+${state.orderQueue.length}</span>
       `;
     } else {
-      nextEl.innerHTML = `<span class="next-tag">${t('nextOrder')}</span><span class="next-rem">—</span>`;
+      nextEl.innerHTML = `<span class="next-rem">FINAL</span>`;
     }
 
-    // 底部 4+1 暂存槽
-    const dockContainer = document.getElementById('dock-slots');
-    let dockHtml = '';
+    // 底部 4+1 暂存托盘
+    const dockWrap = document.getElementById('dock-slots');
+    let dHtml = '';
     for (let i = 0; i < 5; i++) {
       if (i === 4 && !state.fifthSlotUnlocked) {
         const urgent = state.dock.length >= 3;
-        dockHtml += `
-          <button class="dock-slot locked ${urgent ? 'pulse-urgent' : ''}" data-index="4" id="btn-unlock-slot" title="${t('unlockSlot')}">
-            <span class="lock-icon">🔓</span>
+        dHtml += `
+          <button class="dock-slot locked ${urgent ? 'pulse-urgent' : ''}" data-index="4" id="btn-unlock-slot">
+            <span class="lock-plus">+1</span>
             <span class="lock-ad-pill">▶ ${t('adTag')}</span>
           </button>
         `;
       } else {
-        const item = state.dock[i];
-        if (item && !item.arriving) {
-          const c = item.isWild
-            ? { hex: '#ffd84d', light: '#ffffff', dark: '#a36800' }
-            : theme.colors[item.color];
-          dockHtml += `
-            <div class="dock-slot filled" data-index="${i}">
-              <span class="dock-gem ${item.isWild ? 'wild' : ''}" style="background:radial-gradient(circle at 32% 30%, #fff, ${c.light} 28%, ${c.hex} 72%, ${c.dark});box-shadow:0 0 12px ${c.hex};"></span>
+        const entry = state.dock[i];
+        if (entry && !entry.arriving) {
+          const item = theme.items[entry.type];
+          dHtml += `
+            <div class="dock-slot filled" data-index="${i}" style="border-color:${item.color};background:${item.bg};">
+              <img class="dock-sprite" src="${item.sprite}" alt="" />
             </div>
           `;
         } else {
-          dockHtml += `<div class="dock-slot" data-index="${i}"></div>`;
+          dHtml += `<div class="dock-slot" data-index="${i}"></div>`;
         }
       }
     }
-    dockContainer.innerHTML = dockHtml;
+    dockWrap.innerHTML = dHtml;
     const unlockBtn = document.getElementById('btn-unlock-slot');
-    if (unlockBtn) unlockBtn.onclick = actionUnlockFifthSlot;
+    if (unlockBtn) unlockBtn.onclick = actionUnlockSlot;
 
-    // 底部三大道具按钮文案
+    // 底部三大道具栏（狂风摇箱首赠免费！）
+    document.getElementById('tool-shake-name').textContent = t('toolShake');
+    document.getElementById('tool-mega-name').textContent = t('toolMega');
     document.getElementById('tool-magnet-name').textContent = t('toolMagnet');
-    document.getElementById('tool-shuffle-name').textContent = t('toolShuffle');
-    document.getElementById('tool-hint-name').textContent = t('toolHint');
-    document.querySelectorAll('.tool-ad-badge').forEach(el => {
-      el.textContent = `▶ ${t('adTag')}`;
-    });
+
+    const shakeBadge = document.getElementById('badge-shake');
+    if (state.freeShakeLeft > 0) {
+      shakeBadge.textContent = `${t('freeTag')} x${state.freeShakeLeft}`;
+      shakeBadge.className = 'tool-free-badge';
+    } else {
+      shakeBadge.textContent = `▶ ${t('adTag')}`;
+      shakeBadge.className = 'tool-ad-badge';
+    }
+    document.getElementById('badge-mega').textContent = `▶ ${t('adTag')}`;
+    document.getElementById('badge-magnet').textContent = `▶ ${t('adTag')}`;
   }
 
-  // ================== 弹窗系统（胜利 / 失败复活 / 收藏图鉴 / IAA 实时商业看板） ==================
+  // ================== 弹窗系统 ==================
   function hideAllModals() {
     document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('show'));
   }
 
-  function showWinModal(baseReward) {
+  function showWinModal(reward) {
     const modal = document.getElementById('win-modal');
     document.getElementById('win-title').textContent = t('winTitle');
     document.getElementById('win-hook').textContent = t('winHook', { p: state.beatRate });
     document.getElementById('win-coins-label').textContent = t('winCoins');
-    document.getElementById('win-coins-val').textContent = `+${baseReward}`;
+    document.getElementById('win-coins-val').textContent = `+${reward}`;
 
     const dblBtn = document.getElementById('btn-win-double');
-    dblBtn.textContent = `▶ ${t('winDoubleBtn', { c: baseReward })}`;
-    dblBtn.disabled = false;
+    dblBtn.textContent = `▶ ${t('winDoubleBtn', { c: reward })}`;
     dblBtn.style.display = 'flex';
     dblBtn.onclick = () => {
       if (state.doubleClaimed) return;
       window.PS.IAA.showRewardedVideo('double_reward', getTheme(), () => {
         state.doubleClaimed = true;
-        save.coins += baseReward;
+        save.coins += reward;
         persistSave();
-        document.getElementById('win-coins-val').textContent = `+${baseReward * 2} (2X!)`;
+        document.getElementById('win-coins-val').textContent = `+${reward * 2} (2X!)`;
         dblBtn.style.display = 'none';
         renderHudUI();
       });
@@ -1161,7 +1168,6 @@ window.PS.Game = (() => {
         startLevel(state.levelNum + 1);
       });
     };
-
     modal.classList.add('show');
   }
 
@@ -1182,7 +1188,6 @@ window.PS.Game = (() => {
       persistSave();
       startLevel(state.levelNum);
     };
-
     modal.classList.add('show');
   }
 
@@ -1191,12 +1196,11 @@ window.PS.Game = (() => {
     const theme = getTheme();
     document.getElementById('col-title').textContent = t('collectionTitle');
     document.getElementById('col-sub').textContent = t('collectionSub');
-    const grid = document.getElementById('col-grid');
-    grid.innerHTML = theme.relics.map(rel => {
+    document.getElementById('col-grid').innerHTML = theme.relics.map(rel => {
       const owned = save.maxLevel > rel.unlockLevel;
       return `
         <div class="relic-card ${owned ? 'owned' : 'locked'}">
-          <div class="relic-icon">${owned ? rel.icon : '🔒'}</div>
+          <img class="relic-img ${owned ? '' : 'sil'}" src="${rel.sprite}" alt="${rel.name}" />
           <div class="relic-name">${rel.name}</div>
           <div class="relic-desc">${owned ? rel.desc : t('lockedAt', { n: rel.unlockLevel })}</div>
           <span class="relic-badge">${owned ? t('unlocked') : `Lv.${rel.unlockLevel}`}</span>
@@ -1211,38 +1215,23 @@ window.PS.Game = (() => {
     const theme = getTheme();
     const st = window.PS.IAA.getEstimatedStats(theme);
     const totalAds = st.rvViews + st.ivViews;
-    const body = document.getElementById('iaa-body');
-
-    body.innerHTML = `
+    document.getElementById('iaa-body').innerHTML = `
       <div class="iaa-market-banner">
-        <span>当前观测市场：<strong>${theme.flag} ${theme.shortLabel}</strong></span>
+        <span>当前市场：<strong>${theme.flag} ${theme.shortLabel}</strong></span>
         <span>RV eCPM: <strong>${st.cur}${st.rvEcpm}</strong> · IV eCPM: <strong>${st.cur}${st.ivEcpm}</strong></span>
       </div>
       <div class="iaa-kpi-grid">
-        <div class="iaa-kpi">
-          <div class="kpi-val">${st.rvViews}</div>
-          <div class="kpi-label">激励视频 (RV)</div>
-        </div>
-        <div class="iaa-kpi">
-          <div class="kpi-val">${st.ivViews}</div>
-          <div class="kpi-label">智能插屏 (IV)</div>
-        </div>
-        <div class="iaa-kpi">
-          <div class="kpi-val">${totalAds}</div>
-          <div class="kpi-label">本会话 IPU</div>
-        </div>
-        <div class="iaa-kpi highlight">
-          <div class="kpi-val">${st.cur}${st.sessionRev.toFixed(3)}</div>
-          <div class="kpi-label">单用户本轮贡献</div>
-        </div>
+        <div class="iaa-kpi"><div class="kpi-val">${st.rvViews}</div><div class="kpi-label">激励视频 (RV)</div></div>
+        <div class="iaa-kpi"><div class="kpi-val">${st.ivViews}</div><div class="kpi-label">智能插屏 (IV)</div></div>
+        <div class="iaa-kpi"><div class="kpi-val">${totalAds}</div><div class="kpi-label">本会话 IPU</div></div>
+        <div class="iaa-kpi highlight"><div class="kpi-val">${st.cur}${st.sessionRev.toFixed(3)}</div><div class="kpi-label">单用户贡献</div></div>
       </div>
       <div class="iaa-placement-list">
-        <div class="iaa-sec-title">各激励广告位实时触发分布</div>
-        <div class="iaa-row"><span>🔓 解锁第 5 暂存槽</span><strong>${st.placements.unlock_slot} 次</strong></div>
-        <div class="iaa-row"><span>🧲 星光吸纳 (直满订单)</span><strong>${st.placements.magnet} 次</strong></div>
-        <div class="iaa-row"><span>✨ 乾坤重排 (洗牌送贯通)</span><strong>${st.placements.shuffle} 次</strong></div>
-        <div class="iaa-row"><span>❤️ 失败续命复活</span><strong>${st.placements.revive} 次</strong></div>
-        <div class="iaa-row"><span>💰 胜利双倍赏金</span><strong>${st.placements.double_reward} 次</strong></div>
+        <div class="iaa-row"><span>🔓 扩充第 5 暂存槽</span><strong>${st.placements.unlock_slot} 次</strong></div>
+        <div class="iaa-row"><span>🌪️ 狂风摇箱翻找</span><strong>${st.placements.shuffle} 次</strong></div>
+        <div class="iaa-row"><span>🌈 彩虹穿甲 / 满箱</span><strong>${st.placements.magnet} 次</strong></div>
+        <div class="iaa-row"><span>❤️ 濒危复活送大炮</span><strong>${st.placements.revive} 次</strong></div>
+        <div class="iaa-row"><span>💰 通关双倍赏金</span><strong>${st.placements.double_reward} 次</strong></div>
       </div>
       <div class="iaa-projection">
         按当前市场基准测算，10 万 DAU 规模日均 IAA 流水预估约
@@ -1252,12 +1241,12 @@ window.PS.Game = (() => {
     document.getElementById('iaa-modal').classList.add('show');
   }
 
-  // ================== 主渲染循环与响应式画布 ==================
+  // ================== 主循环 ==================
   function resizeCanvas() {
     const stage = document.getElementById('board-stage');
     const rect = stage.getBoundingClientRect();
     canvasW = Math.max(280, Math.floor(rect.width));
-    canvasH = Math.max(280, Math.floor(rect.height));
+    canvasH = Math.max(290, Math.floor(rect.height));
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = canvasW * dpr;
     canvas.height = canvasH * dpr;
@@ -1267,40 +1256,67 @@ window.PS.Game = (() => {
   }
 
   function loop(ts) {
-    if (!lastFrameTs) lastFrameTs = ts;
-    const dt = Math.min(0.05, (ts - lastFrameTs) / 1000);
-    lastFrameTs = ts;
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(0.04, (ts - lastTs) / 1000);
+    lastTs = ts;
     animTime += dt;
 
-    // 弹簧阻尼归位未拖动的圆环角度
-    for (let r = 0; r < state.rings; r++) {
-      if (r !== state.dragRing && Math.abs(state.ringAngles[r]) > 0.0005) {
-        state.ringAngles[r] *= Math.pow(0.0008, dt);
-        if (Math.abs(state.ringAngles[r]) < 0.001) state.ringAngles[r] = 0;
+    // 打击顿帧期间冻结物理但保持粒子视觉冲击
+    const frozenByHitstop = window.PS.VFX.consumeHitstop(dt);
+
+    if (state.cannonRecoil > 0) {
+      state.cannonRecoil = Math.max(0, state.cannonRecoil - dt * 5.5);
+    }
+    state.bumpers.forEach(bp => {
+      if (bp.hitAnim > 0) bp.hitAnim = Math.max(0, bp.hitAnim - dt * 5.2);
+    });
+
+    if (state.boxShakeTime > 0) {
+      state.boxShakeTime = Math.max(0, state.boxShakeTime - dt);
+      const amp = (state.boxShakeTime / 0.55) * 9;
+      state.boxShakeX = Math.sin(animTime * 68) * amp;
+      state.boxShakeY = Math.cos(animTime * 54) * amp * 0.6;
+    } else {
+      state.boxShakeX = 0;
+      state.boxShakeY = 0;
+    }
+
+    if (state.mascotTimer > 0) {
+      state.mascotTimer -= dt;
+      if (state.mascotTimer <= 0) {
+        state.mascotMood = 'idle';
+        updateMascotUI();
+      }
+    }
+
+    const layout = window.PS.Renderer.getLayout(canvasW, canvasH);
+    state.lastLayout = layout;
+
+    if (!frozenByHitstop) {
+      stepToyPhysics(dt, layout);
+      stepBallPhysics(dt, layout);
+      if (state.isAiming && !state.ball) {
+        state.aimTrace = computeAimTrace(state.aimAngle, layout);
       }
     }
 
     window.PS.VFX.update(dt);
-    state.lastLayout = window.PS.Renderer.render(ctx, canvasW, canvasH, state, getTheme(), animTime);
+    window.PS.Renderer.render(ctx, canvasW, canvasH, state, getTheme(), animTime);
     requestAnimationFrame(loop);
   }
 
-  // ================== 初始化绑定 ==================
   function init() {
     window.PS.Audio.setMuted(save.muted);
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // 画布触控与鼠标事件
     canvas.addEventListener('mousedown', onPointerDown);
     window.addEventListener('mousemove', onPointerMove);
     window.addEventListener('mouseup', onPointerUp);
     canvas.addEventListener('touchstart', onPointerDown, { passive: false });
     window.addEventListener('touchmove', onPointerMove, { passive: false });
     window.addEventListener('touchend', onPointerUp);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
 
-    // 三市场热切换
     document.querySelectorAll('.market-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         window.PS.Audio.click();
@@ -1308,19 +1324,9 @@ window.PS.Game = (() => {
       });
     });
 
-    // 快捷关卡微调 & 顶栏按钮
-    document.getElementById('btn-prev-lv').onclick = () => {
-      window.PS.Audio.click();
-      startLevel(Math.max(1, state.levelNum - 1));
-    };
-    document.getElementById('btn-next-lv').onclick = () => {
-      window.PS.Audio.click();
-      startLevel(state.levelNum + 1);
-    };
-    document.getElementById('btn-restart').onclick = () => {
-      window.PS.Audio.click();
-      startLevel(state.levelNum);
-    };
+    document.getElementById('btn-prev-lv').onclick = () => { window.PS.Audio.click(); startLevel(Math.max(1, state.levelNum - 1)); };
+    document.getElementById('btn-next-lv').onclick = () => { window.PS.Audio.click(); startLevel(state.levelNum + 1); };
+    document.getElementById('btn-restart').onclick = () => { window.PS.Audio.click(); startLevel(state.levelNum); };
     document.getElementById('btn-mute').onclick = () => {
       save.muted = !save.muted;
       window.PS.Audio.setMuted(save.muted);
@@ -1331,33 +1337,26 @@ window.PS.Game = (() => {
 
     document.getElementById('btn-collection').onclick = showCollectionModal;
     document.getElementById('btn-iaa').onclick = showIaaModal;
-
-    document.getElementById('btn-tool-magnet').onclick = actionMagnet;
-    document.getElementById('btn-tool-shuffle').onclick = actionShuffle;
-    document.getElementById('btn-tool-hint').onclick = actionHint;
+    document.getElementById('btn-tool-shake').onclick = actionShakeBox;
+    document.getElementById('btn-tool-mega').onclick = actionMegaBall;
+    document.getElementById('btn-tool-magnet').onclick = actionAutoFill;
 
     document.querySelectorAll('.modal-close-btn').forEach(btn => {
-      btn.onclick = () => {
-        window.PS.Audio.click();
-        hideAllModals();
-      };
+      btn.onclick = () => { window.PS.Audio.click(); hideAllModals(); };
     });
-
     document.getElementById('btn-iaa-reset').onclick = () => {
       window.PS.IAA.resetMetrics();
       showIaaModal();
     };
 
-    const urlParams = new URLSearchParams(window.location.search);
-    const paramMarket = urlParams.get('market');
-    const paramLevel = parseInt(urlParams.get('level'), 10);
-    if (paramMarket && window.PS.THEMES[paramMarket]) {
-      save.themeId = paramMarket;
-    }
-    const initialLevel = Number.isFinite(paramLevel) && paramLevel >= 1 ? paramLevel : save.level;
+    const params = new URLSearchParams(window.location.search);
+    const pm = params.get('market');
+    const pl = parseInt(params.get('level'), 10);
+    if (pm && window.PS.THEMES[pm]) save.themeId = pm;
+    const initLv = Number.isFinite(pl) && pl >= 1 ? pl : save.level;
 
     applyTheme(save.themeId);
-    startLevel(initialLevel);
+    startLevel(initLv);
     requestAnimationFrame(loop);
   }
 

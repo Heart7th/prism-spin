@@ -1,19 +1,16 @@
-# 折光匣 · Prism Spin
+# 啵啵弹珠铺 · BOUNCE POP
 
-跨**中国、日本、欧美**三大市场设计的原创核心玩法 IAA 精品休闲小游戏。
+跨**中国、日本、欧美**三大市场打造的**高吸量 3D 盲盒/甜品/潮玩物理弹射清仓** IAA 休闲小游戏。
 
 ## 在线试玩（GitHub Pages）
 
-- 默认入口（中国国潮版）：https://heart7th.github.io/prism-spin/
-- 🇨🇳 中国国潮 · 新手引导关（Lv.1）：https://heart7th.github.io/prism-spin/?market=cn&level=1
-- 🇯🇵 日本和菓子 · 折光棱镜关（Lv.4）：https://heart7th.github.io/prism-spin/?market=jp&level=4
-- 🇺🇸 欧美奇幻 · 鎏金星核关（Lv.5）：https://heart7th.github.io/prism-spin/?market=us&level=5
+- 🇨🇳 中国·盲盒铺（Lv.1 开局爆爽）：https://heart7th.github.io/prism-spin/?market=cn&level=1
+- 🇯🇵 日本·甘味屋（Lv.2 借墙反弹）：https://heart7th.github.io/prism-spin/?market=jp&level=2
+- 🇺🇸 欧美·Toy Pop（Lv.3 深度清仓）：https://heart7th.github.io/prism-spin/?market=us&level=3
 
-## 核心创新玩法
+## 原创核心玩法：「弹射剥离 × 首撞锁频连弹收割」
 
-- **同心魔盘自由拨转**：单指拖拽（桌面端亦支持鼠标拖拽与滚轮）旋转任意一环，带物理棘轮阻尼与磁吸回弹。
-- **共振贯通射线（Prism Pierce）**：对齐同色晶核到同一径向光轴，实时亮起激光能量弦，一击贯穿连消。
-- **折光棱镜（Prism Refractor）**：激光命中棱镜后顺/逆时针偏转 1 格扇区，拐弯穿透内环解开阻塞死角。
-- **三市场一键热切换 + IAA 全链路变现闭环**：内置中国/日本/欧美全套美术、音效音阶、图鉴、激励视频模拟与实时 eCPM/IPU 商业看板。
-
-详细商业立项与变现方案请参阅 [DESIGN_AND_MONETIZATION.md](./DESIGN_AND_MONETIZATION.md)。
+- **直觉指哪打哪 + 2 次镜面墙壁反射瞄准**：按住屏幕瞄准想打的 3D 玩具或玻璃壁反弹点，松手果冻大炮“啵！”地射出弹珠。
+- **首撞锁频、绝不误收占槽**：弹珠首撞的款式决定本次收集品类；后续疯狂弹跳中**撞到同款立刻触发 Hitstop 打击顿帧 + 闪电连击 x2 / x3 一发秒箱 + 额外奖励弹跳次数**；**撞到异款绝不误收**，而是大力撞飞翻滚搅动整箱堆叠，把深埋的目标震出来！
+- **🔥 彩虹穿甲炮（Fever Mode）**：连击与发货积满能量槽，下一发自动变身巨型彩虹穿甲弹，无视阻挡穿透整箱狂吸订单目标！
+- **🌪️ 狂风摇箱 + 高转化 IAA 商业闭环**：每关首赠免费摇箱，配合彩虹穿甲、一键满箱、第 5 暂存托盘解锁、满槽复活与双倍赏金，内置三市场实时 eCPM/IPU 看板。

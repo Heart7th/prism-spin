@@ -1,157 +1,126 @@
 /**
- * 折光匣 Prism Spin - 电影级视觉特效引擎 (VFX)
- * 负责：折光激光束、棱镜星芒、贝塞尔飞行晶核、物理碎晶/破冰粒子、虹彩冲击波、浮动连击字、屏幕微震、胜利彩带
+ * 啵啵弹珠铺 Bounce Peel - 糖果爆汁电影级特效系统 (VFX)
+ * 包含：爆汁星星彩珠、闪电连击链、墙面弹性光环、3D 玩具飞行弧线、漫画风夸张连击字、Hitstop 打击顿帧、庆典彩带
  */
 window.PS = window.PS || {};
 
 window.PS.VFX = (() => {
   const particles = [];
-  const beams = [];
-  const shockwaves = [];
+  const rings = [];
+  const chains = [];
   const floatingTexts = [];
-  const flyingGems = [];
+  const flyingToys = [];
   const confetti = [];
   let shakeTime = 0;
   let shakeIntensity = 0;
+  let hitstopTimer = 0;
 
-  function triggerShake(intensity = 6, duration = 0.22) {
+  function triggerShake(intensity = 6, duration = 0.2) {
     shakeIntensity = Math.max(shakeIntensity, intensity);
     shakeTime = Math.max(shakeTime, duration);
   }
 
+  function triggerHitstop(duration = 0.045) {
+    hitstopTimer = Math.max(hitstopTimer, duration);
+  }
+
+  function consumeHitstop(dt) {
+    if (hitstopTimer > 0) {
+      hitstopTimer = Math.max(0, hitstopTimer - dt);
+      return true;
+    }
+    return false;
+  }
+
   function getShakeOffset() {
     if (shakeTime <= 0) return { x: 0, y: 0 };
-    const mag = shakeIntensity * (shakeTime / 0.22);
+    const mag = shakeIntensity * (shakeTime / 0.2);
     return {
       x: (Math.random() * 2 - 1) * mag,
       y: (Math.random() * 2 - 1) * mag
     };
   }
 
-  function spawnBurst(x, y, colorHex, count = 18, speedScale = 1) {
+  function spawnPopBurst(x, y, colorHex, count = 18, speedScale = 1) {
     for (let i = 0; i < count; i++) {
-      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
-      const speed = (70 + Math.random() * 190) * speedScale;
+      const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = (90 + Math.random() * 210) * speedScale;
       particles.push({
         x, y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        size: 2.2 + Math.random() * 4.2,
-        color: i % 4 === 0 ? '#ffffff' : colorHex,
-        alpha: 1,
-        life: 0,
-        maxLife: 0.42 + Math.random() * 0.32,
-        shape: i % 3 === 0 ? 'diamond' : 'circle',
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 30,
+        size: 3 + Math.random() * 5,
+        color: i % 3 === 0 ? '#ffffff' : i % 5 === 0 ? '#ffe052' : colorHex,
+        shape: i % 3 === 0 ? 'star' : 'circle',
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 10,
-        gravity: 120
+        vrot: (Math.random() - 0.5) * 12,
+        life: 0,
+        maxLife: 0.42 + Math.random() * 0.28,
+        gravity: 320
       });
     }
+    spawnRing(x, y, colorHex, 52 * speedScale, 0.32);
   }
 
-  function spawnIceShatter(x, y) {
-    for (let i = 0; i < 16; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 80 + Math.random() * 180;
-      particles.push({
-        x, y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 40,
-        size: 3.5 + Math.random() * 5,
-        color: i % 2 === 0 ? '#d9f7ff' : '#7dd8ff',
-        alpha: 0.95,
-        life: 0,
-        maxLife: 0.55 + Math.random() * 0.28,
-        shape: 'shard',
-        rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 14,
-        gravity: 340
-      });
-    }
-    spawnShockwave(x, y, '#9be8ff', 42, 0.34);
+  function spawnRing(x, y, colorHex, maxR = 46, maxLife = 0.3) {
+    rings.push({ x, y, color: colorHex, r: 8, maxR, life: 0, maxLife });
   }
 
-  function spawnBeam(points, colorHex, glowHex) {
-    beams.push({
-      points,
-      color: colorHex,
-      glow: glowHex,
-      life: 0,
-      maxLife: 0.46
-    });
-    // 在每个折点喷洒星芒
-    points.forEach((pt, idx) => {
-      spawnBurst(pt.x, pt.y, colorHex, idx === 0 ? 14 : 18, 1.15);
-      spawnShockwave(pt.x, pt.y, colorHex, 36 + idx * 8, 0.35);
-    });
+  function spawnChainLink(x1, y1, x2, y2, colorHex) {
+    chains.push({ x1, y1, x2, y2, color: colorHex, life: 0, maxLife: 0.48 });
   }
 
-  function spawnShockwave(x, y, colorHex, maxRadius = 60, maxLife = 0.4) {
-    shockwaves.push({
-      x, y,
-      color: colorHex,
-      radius: 8,
-      maxRadius,
-      life: 0,
-      maxLife
-    });
-  }
-
-  function spawnFloatingText(x, y, text, colorHex = '#ffe794', scale = 1) {
+  function spawnFloatingText(x, y, text, colorHex = '#ff5268', scale = 1) {
     floatingTexts.push({
-      x, y,
-      text,
-      color: colorHex,
-      scale,
-      life: 0,
-      maxLife: 1.05
+      x, y, text, color: colorHex, scale,
+      life: 0, maxLife: 0.95
     });
   }
 
-  function spawnFlyingGem(startX, startY, endX, endY, colorObj, isWild, onArrive) {
-    const midX = (startX + endX) * 0.5 + (Math.random() - 0.5) * 90;
-    const midY = Math.min(startY, endY) - 45 - Math.random() * 40;
-    flyingGems.push({
-      sx: startX, sy: startY,
-      cx: midX, cy: midY,
-      ex: endX, ey: endY,
-      colorObj,
-      isWild,
+  function spawnFlyingToy(sx, sy, ex, ey, img, colorHex, radius, onArrive) {
+    const cx = (sx + ex) * 0.5 + (Math.random() - 0.5) * 90;
+    const cy = Math.min(sy, ey) - 55 - Math.random() * 30;
+    flyingToys.push({
+      sx, sy, cx, cy, ex, ey,
+      x: sx, y: sy,
+      img, colorHex, radius,
       t: 0,
       duration: 0.34,
+      rot: 0,
       trail: [],
       onArrive
     });
   }
 
   function spawnConfetti(width, height) {
-    const colors = ['#ffdf6b', '#ff5c8a', '#38e8ff', '#52f29c', '#c385ff', '#ffffff'];
-    for (let i = 0; i < 75; i++) {
+    const palette = ['#ff5268', '#ffb703', '#27c47a', '#218bff', '#a962ff', '#ff70a6'];
+    for (let i = 0; i < 85; i++) {
       confetti.push({
         x: Math.random() * width,
-        y: -20 - Math.random() * height * 0.4,
-        vx: (Math.random() - 0.5) * 90,
-        vy: 110 + Math.random() * 160,
-        w: 5 + Math.random() * 6,
-        h: 8 + Math.random() * 7,
-        color: colors[i % colors.length],
+        y: -20 - Math.random() * height * 0.45,
+        vx: (Math.random() - 0.5) * 110,
+        vy: 140 + Math.random() * 190,
+        w: 6 + Math.random() * 6,
+        h: 9 + Math.random() * 7,
+        color: palette[i % palette.length],
         rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 8,
+        vrot: (Math.random() - 0.5) * 10,
         life: 0,
-        maxLife: 2.6 + Math.random() * 1.4
+        maxLife: 2.5 + Math.random() * 1.4
       });
     }
   }
 
   function clear() {
     particles.length = 0;
-    beams.length = 0;
-    shockwaves.length = 0;
+    rings.length = 0;
+    chains.length = 0;
     floatingTexts.length = 0;
-    flyingGems.length = 0;
+    flyingToys.length = 0;
     confetti.length = 0;
     shakeTime = 0;
     shakeIntensity = 0;
+    hitstopTimer = 0;
   }
 
   function update(dt) {
@@ -163,65 +132,52 @@ window.PS.VFX = (() => {
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.life += dt;
-      if (p.life >= p.maxLife) {
-        particles.splice(i, 1);
-        continue;
-      }
+      if (p.life >= p.maxLife) { particles.splice(i, 1); continue; }
       p.vy += p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.vx *= 0.96;
       p.rot += p.vrot * dt;
-      p.alpha = 1 - p.life / p.maxLife;
     }
 
-    for (let i = beams.length - 1; i >= 0; i--) {
-      const b = beams[i];
-      b.life += dt;
-      if (b.life >= b.maxLife) beams.splice(i, 1);
+    for (let i = rings.length - 1; i >= 0; i--) {
+      const r = rings[i];
+      r.life += dt;
+      if (r.life >= r.maxLife) { rings.splice(i, 1); continue; }
+      const p = r.life / r.maxLife;
+      r.r = 8 + (r.maxR - 8) * (1 - Math.pow(1 - p, 3));
     }
 
-    for (let i = shockwaves.length - 1; i >= 0; i--) {
-      const sw = shockwaves[i];
-      sw.life += dt;
-      if (sw.life >= sw.maxLife) {
-        shockwaves.splice(i, 1);
-        continue;
-      }
-      const p = sw.life / sw.maxLife;
-      const ease = 1 - Math.pow(1 - p, 3);
-      sw.radius = 8 + (sw.maxRadius - 8) * ease;
+    for (let i = chains.length - 1; i >= 0; i--) {
+      const ch = chains[i];
+      ch.life += dt;
+      if (ch.life >= ch.maxLife) chains.splice(i, 1);
     }
 
     for (let i = floatingTexts.length - 1; i >= 0; i--) {
       const ft = floatingTexts[i];
       ft.life += dt;
-      if (ft.life >= ft.maxLife) {
-        floatingTexts.splice(i, 1);
-        continue;
-      }
-      ft.y -= 42 * dt;
+      if (ft.life >= ft.maxLife) { floatingTexts.splice(i, 1); continue; }
+      ft.y -= 52 * dt;
     }
 
-    for (let i = flyingGems.length - 1; i >= 0; i--) {
-      const fg = flyingGems[i];
-      fg.t += dt / fg.duration;
-      const p = Math.min(1, fg.t);
-      const ease = 1 - Math.pow(1 - p, 2.4);
+    for (let i = flyingToys.length - 1; i >= 0; i--) {
+      const ft = flyingToys[i];
+      ft.t += dt / ft.duration;
+      const p = Math.min(1, ft.t);
+      const ease = 1 - Math.pow(1 - p, 2.3);
       const inv = 1 - ease;
-      const x = inv * inv * fg.sx + 2 * inv * ease * fg.cx + ease * ease * fg.ex;
-      const y = inv * inv * fg.sy + 2 * inv * ease * fg.cy + ease * ease * fg.ey;
-      fg.x = x;
-      fg.y = y;
-      fg.trail.push({ x, y, alpha: 0.7 });
-      if (fg.trail.length > 9) fg.trail.shift();
-      fg.trail.forEach(tr => tr.alpha *= 0.84);
+      ft.x = inv * inv * ft.sx + 2 * inv * ease * ft.cx + ease * ease * ft.ex;
+      ft.y = inv * inv * ft.sy + 2 * inv * ease * ft.cy + ease * ease * ft.ey;
+      ft.rot += dt * 11;
+      ft.trail.push({ x: ft.x, y: ft.y, alpha: 0.72 });
+      if (ft.trail.length > 8) ft.trail.shift();
+      ft.trail.forEach(tr => tr.alpha *= 0.82);
 
-      if (fg.t >= 1) {
-        const cb = fg.onArrive;
-        const cHex = fg.isWild ? '#ffe47a' : fg.colorObj.hex;
-        spawnBurst(fg.ex, fg.ey, cHex, 10, 0.7);
-        flyingGems.splice(i, 1);
+      if (ft.t >= 1) {
+        const cb = ft.onArrive;
+        spawnPopBurst(ft.ex, ft.ey, ft.colorHex, 10, 0.72);
+        flyingToys.splice(i, 1);
         if (cb) cb();
       }
     }
@@ -229,106 +185,70 @@ window.PS.VFX = (() => {
     for (let i = confetti.length - 1; i >= 0; i--) {
       const c = confetti[i];
       c.life += dt;
-      if (c.life >= c.maxLife) {
-        confetti.splice(i, 1);
-        continue;
-      }
-      c.x += c.vx * dt + Math.sin(c.life * 5) * 28 * dt;
+      if (c.life >= c.maxLife) { confetti.splice(i, 1); continue; }
+      c.x += c.vx * dt + Math.sin(c.life * 6) * 30 * dt;
       c.y += c.vy * dt;
       c.rot += c.vrot * dt;
     }
   }
 
+  function drawStar(ctx, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * i) / 4;
+      const len = i % 2 === 0 ? r : r * 0.42;
+      if (i === 0) ctx.moveTo(Math.cos(a) * len, Math.sin(a) * len);
+      else ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function render(ctx) {
     ctx.save();
 
-    // 1. 虹彩冲击波
-    shockwaves.forEach(sw => {
-      const alpha = Math.max(0, 1 - sw.life / sw.maxLife);
+    // 1. 闪电连击光链
+    chains.forEach(ch => {
+      const alpha = Math.max(0, 1 - ch.life / ch.maxLife);
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
-      ctx.strokeStyle = sw.color;
-      ctx.globalAlpha = alpha * 0.85;
-      ctx.lineWidth = 3.5 * alpha + 1;
-      ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 14;
-      ctx.stroke();
-      ctx.restore();
-    });
-
-    // 2. 折光激光束
-    beams.forEach(b => {
-      const p = b.life / b.maxLife;
-      const alpha = p < 0.2 ? p / 0.2 : Math.pow(1 - (p - 0.2) / 0.8, 1.5);
-      const width = (1 - p * 0.55) * 14;
-      if (b.points.length < 2) return;
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      const tracePath = () => {
-        ctx.beginPath();
-        ctx.moveTo(b.points[0].x, b.points[0].y);
-        for (let i = 1; i < b.points.length; i++) {
-          ctx.lineTo(b.points[i].x, b.points[i].y);
-        }
-      };
-
-      // 外层辉光
-      ctx.globalAlpha = alpha * 0.5;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = width * 2.1;
-      ctx.shadowColor = b.color;
-      ctx.shadowBlur = 26;
-      tracePath();
-      ctx.stroke();
-
-      // 中层主体
-      ctx.globalAlpha = alpha * 0.9;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = width;
-      tracePath();
-      ctx.stroke();
-
-      // 纯白高能核心
       ctx.globalAlpha = alpha;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = Math.max(2, width * 0.38);
-      ctx.shadowBlur = 8;
-      tracePath();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = ch.color;
+      ctx.lineWidth = 10 * alpha + 2;
+      ctx.beginPath();
+      ctx.moveTo(ch.x1, ch.y1);
+      ctx.lineTo(ch.x2, ch.y2);
       ctx.stroke();
 
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4 * alpha + 1;
+      ctx.stroke();
       ctx.restore();
     });
 
-    // 3. 粒子
-    particles.forEach(p => {
+    // 2. 冲击光环
+    rings.forEach(r => {
+      const alpha = Math.max(0, 1 - r.life / r.maxLife);
       ctx.save();
-      ctx.globalAlpha = Math.max(0, p.alpha);
+      ctx.globalAlpha = alpha * 0.88;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 4 * alpha + 1.5;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // 3. 爆汁星星粒子
+    particles.forEach(p => {
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rot);
       ctx.fillStyle = p.color;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 8;
-
-      if (p.shape === 'diamond') {
-        ctx.beginPath();
-        ctx.moveTo(0, -p.size * 1.4);
-        ctx.lineTo(p.size * 0.8, 0);
-        ctx.lineTo(0, p.size * 1.4);
-        ctx.lineTo(-p.size * 0.8, 0);
-        ctx.closePath();
-        ctx.fill();
-      } else if (p.shape === 'shard') {
-        ctx.beginPath();
-        ctx.moveTo(0, -p.size);
-        ctx.lineTo(p.size * 0.9, p.size * 0.6);
-        ctx.lineTo(-p.size * 0.7, p.size * 0.8);
-        ctx.closePath();
-        ctx.fill();
-      } else {
+      if (p.shape === 'star') drawStar(ctx, p.size * 1.35);
+      else {
         ctx.beginPath();
         ctx.arc(0, 0, p.size, 0, Math.PI * 2);
         ctx.fill();
@@ -336,61 +256,66 @@ window.PS.VFX = (() => {
       ctx.restore();
     });
 
-    // 4. 飞行流光晶核
-    flyingGems.forEach(fg => {
-      const hex = fg.isWild ? '#ffe169' : fg.colorObj.hex;
-      const light = fg.isWild ? '#ffffff' : fg.colorObj.light;
-
-      // 拖尾
-      fg.trail.forEach((tr, idx) => {
+    // 4. 飞行中的 3D 立体玩具
+    flyingToys.forEach(ft => {
+      ft.trail.forEach((tr, idx) => {
         ctx.save();
-        ctx.globalAlpha = tr.alpha * 0.6;
-        ctx.fillStyle = hex;
+        ctx.globalAlpha = tr.alpha * 0.55;
+        ctx.fillStyle = ft.colorHex;
         ctx.beginPath();
-        ctx.arc(tr.x, tr.y, 3 + idx * 1.1, 0, Math.PI * 2);
+        ctx.arc(tr.x, tr.y, 4 + idx * 1.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       });
 
-      // 主光球
+      const scale = 1.15 - ft.t * 0.35;
       ctx.save();
-      ctx.shadowColor = hex;
-      ctx.shadowBlur = 18;
-      const grad = ctx.createRadialGradient(fg.x - 4, fg.y - 4, 2, fg.x, fg.y, 16);
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.35, light);
-      grad.addColorStop(1, hex);
-      ctx.fillStyle = grad;
+      ctx.translate(ft.x, ft.y);
+      ctx.rotate(ft.rot * 0.3);
+      ctx.scale(scale, scale);
+
+      // 亮白光球托底
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = ft.colorHex;
+      ctx.shadowBlur = 14;
       ctx.beginPath();
-      ctx.arc(fg.x, fg.y, 14, 0, Math.PI * 2);
+      ctx.arc(0, 0, ft.radius * 0.92, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
+
+      if (ft.img && ft.img.complete && ft.img.naturalWidth > 0) {
+        const d = ft.radius * 1.95;
+        ctx.drawImage(ft.img, -d / 2, -d / 2, d, d);
+      }
       ctx.restore();
     });
 
-    // 5. 浮动连击文字
+    // 5. 漫画高饱和粗描边浮动连击文字
     floatingTexts.forEach(ft => {
       const p = ft.life / ft.maxLife;
-      const pop = p < 0.16 ? 0.6 + (p / 0.16) * 0.58 : p < 0.3 ? 1.18 - ((p - 0.16) / 0.14) * 0.18 : 1;
-      const alpha = p > 0.65 ? Math.max(0, 1 - (p - 0.65) / 0.35) : 1;
+      const pop = p < 0.16 ? 0.4 + (p / 0.16) * 0.92 : p < 0.32 ? 1.32 - ((p - 0.16) / 0.16) * 0.25 : 1.07;
+      const alpha = p > 0.68 ? Math.max(0, 1 - (p - 0.68) / 0.32) : 1;
 
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(ft.x, ft.y);
       ctx.scale(pop * ft.scale, pop * ft.scale);
-      ctx.font = '900 20px "PingFang SC", "Inter", sans-serif';
+      ctx.font = '900 22px "Fredoka", "PingFang SC", sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = 'rgba(10, 12, 24, 0.85)';
+      ctx.lineWidth = 7;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#ffffff';
       ctx.strokeText(ft.text, 0, 0);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(40, 20, 15, 0.35)';
+      ctx.strokeText(ft.text, 0, 2);
       ctx.fillStyle = ft.color;
-      ctx.shadowColor = ft.color;
-      ctx.shadowBlur = 12;
       ctx.fillText(ft.text, 0, 0);
       ctx.restore();
     });
 
-    // 6. 彩带
+    // 6. 庆典彩带
     confetti.forEach(c => {
       const alpha = Math.min(1, (c.maxLife - c.life) * 1.4);
       ctx.save();
@@ -398,7 +323,7 @@ window.PS.VFX = (() => {
       ctx.translate(c.x, c.y);
       ctx.rotate(c.rot);
       ctx.fillStyle = c.color;
-      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h * Math.abs(Math.cos(c.life * 6)));
+      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h * Math.abs(Math.cos(c.life * 7)));
       ctx.restore();
     });
 
@@ -406,9 +331,8 @@ window.PS.VFX = (() => {
   }
 
   return {
-    triggerShake, getShakeOffset,
-    spawnBurst, spawnIceShatter, spawnBeam,
-    spawnShockwave, spawnFloatingText, spawnFlyingGem,
-    spawnConfetti, clear, update, render
+    triggerShake, triggerHitstop, consumeHitstop, getShakeOffset,
+    spawnPopBurst, spawnRing, spawnChainLink, spawnFloatingText,
+    spawnFlyingToy, spawnConfetti, clear, update, render
   };
 })();

@@ -1,770 +1,497 @@
 /**
- * 折光匣 Prism Spin - 高精度 Canvas 2D 多层光影渲染引擎
- * 支持三大市场独立视觉质感（国风温润琉璃玉 / 京都半透明寒天和菓子 / 欧美多面体切割宝石）
+ * 啵啵弹珠铺 Bounce Peel - 高明度 3D 盲盒玩具物理渲染引擎
+ * 渲染：奶油亚克力立体箱、18 张高清 3D 透明精灵、Q弹挤压形变、2次反射瞄准轨、果冻大炮与彩虹能量弧
  */
 window.PS = window.PS || {};
 
 window.PS.Renderer = (() => {
-  // 预绘制微小环境浮尘
-  const ambientMotes = Array.from({ length: 28 }, () => ({
-    x: Math.random(),
-    y: Math.random(),
-    r: 1 + Math.random() * 2.2,
-    vy: 0.008 + Math.random() * 0.018,
-    phase: Math.random() * Math.PI * 2
-  }));
+  const spriteCache = new Map();
 
-  function getLayout(width, height, ringsCount) {
-    const cx = width * 0.5;
-    const cy = height * 0.53;
-    const maxRadius = Math.min(width * 0.425, height * 0.435);
-    const hubRadius = ringsCount === 2 ? maxRadius * 0.25 : maxRadius * 0.21;
-    const outerPadding = maxRadius * 0.075;
-    const usableBand = maxRadius - outerPadding - hubRadius;
-    const ringWidth = usableBand / ringsCount;
-
-    const ringRadii = [];
-    for (let r = 0; r < ringsCount; r++) {
-      ringRadii.push(hubRadius + ringWidth * (r + 0.5));
-    }
-    const gemRadius = Math.min(ringWidth * 0.37, (2 * Math.PI * ringRadii[0]) / 16.5);
-
-    return { cx, cy, maxRadius, hubRadius, ringWidth, ringRadii, gemRadius: Math.max(14, Math.min(25, gemRadius)) };
+  function getSprite(src) {
+    if (!src) return null;
+    if (spriteCache.has(src)) return spriteCache.get(src);
+    const img = new Image();
+    img.src = src;
+    spriteCache.set(src, img);
+    return img;
   }
 
-  function getSlotPos(layout, r, s, sectors, ringAngleOffset = 0) {
-    const step = (Math.PI * 2) / sectors;
-    const angle = -Math.PI / 2 + s * step + ringAngleOffset;
-    const radius = layout.ringRadii[r];
+  function preloadThemeSprites(theme) {
+    theme.items.forEach(it => getSprite(it.sprite));
+    if (theme.mascotSprite) getSprite(theme.mascotSprite);
+  }
+
+  // 计算画布内亚克力箱与果冻大炮精确几何
+  function getLayout(width, height) {
+    const padX = 12;
+    const topY = 8;
+    const cannonZoneH = 74;
+    const boxX = padX;
+    const boxY = topY;
+    const boxW = width - padX * 2;
+    const boxH = Math.max(240, height - topY - cannonZoneH);
+    const cannonX = width * 0.5;
+    const cannonY = boxY + boxH + 34;
     return {
-      x: layout.cx + Math.cos(angle) * radius,
-      y: layout.cy + Math.sin(angle) * radius,
-      angle,
-      radius
+      boxX, boxY, boxW, boxH,
+      boxRight: boxX + boxW,
+      boxBottom: boxY + boxH,
+      cannonX, cannonY
     };
   }
 
-  function drawAmbientMotes(ctx, width, height, theme, time) {
+  // 绘制明亮通透的 3D 亚克力娃娃机玻璃箱
+  function drawGlassBox(ctx, layout, theme, time, boxShakeX, boxShakeY) {
+    const { boxX, boxY, boxW, boxH } = layout;
+    const p = theme.palette;
+
     ctx.save();
-    ambientMotes.forEach(m => {
-      const y = (m.y - time * m.vy) % 1;
-      const py = (y < 0 ? y + 1 : y) * height;
-      const px = m.x * width + Math.sin(time * 0.9 + m.phase) * 14;
-      const alpha = 0.18 + 0.28 * (0.5 + 0.5 * Math.sin(time * 2.1 + m.phase));
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = theme.palette.accentStrong;
-      ctx.beginPath();
-      ctx.arc(px, py, m.r, 0, Math.PI * 2);
-      ctx.fill();
-    });
+    ctx.translate(boxShakeX, boxShakeY);
+
+    // 外部柔和投影
+    ctx.save();
+    ctx.shadowColor = 'rgba(84, 52, 40, 0.16)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 8;
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 24);
+    const bgGrad = ctx.createLinearGradient(boxX, boxY, boxX, boxY + boxH);
+    bgGrad.addColorStop(0, p.boxBgTop);
+    bgGrad.addColorStop(1, p.boxBgBot);
+    ctx.fillStyle = bgGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // 箱内淡淡的圆点糖果底纹
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(boxX + 2, boxY + 2, boxW - 4, boxH - 4, 22);
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    for (let gx = boxX + 20; gx < boxX + boxW; gx += 32) {
+      for (let gy = boxY + 20; gy < boxY + boxH; gy += 32) {
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 斜向晶莹玻璃高光带
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(boxX + 26, boxY);
+    ctx.lineTo(boxX + 82, boxY);
+    ctx.lineTo(boxX + 18, boxY + boxH);
+    ctx.lineTo(boxX - 20, boxY + boxH);
+    ctx.closePath();
+    ctx.fill();
+
+    // 发射红线提示（箱底微微发光）
+    const botGlow = ctx.createLinearGradient(boxX, boxY + boxH - 36, boxX, boxY + boxH);
+    botGlow.addColorStop(0, 'rgba(255,255,255,0)');
+    botGlow.addColorStop(1, 'rgba(255, 196, 130, 0.16)');
+    ctx.fillStyle = botGlow;
+    ctx.fillRect(boxX, boxY + boxH - 36, boxW, 36);
+
+    ctx.restore();
+
+    // 立体白色奶油粗描边 + 外层细高光
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(boxX, boxY, boxW, boxH, 24);
+    ctx.stroke();
+
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255, 172, 130, 0.35)';
+    ctx.beginPath();
+    ctx.roundRect(boxX - 2, boxY - 2, boxW + 4, boxH + 4, 26);
+    ctx.stroke();
+
     ctx.restore();
   }
 
-  function drawWheelBase(ctx, layout, state, theme, time) {
-    const { cx, cy, maxRadius, hubRadius, ringWidth, ringRadii } = layout;
-    const p = theme.palette;
-    const rings = state.rings;
-    const sectors = state.sectors;
-
+  // 绘制一只饱满 Q 弹的 3D 盲盒玩具球
+  function drawToy(ctx, toy, item, isWanted, isAimLocked, time) {
+    const img = getSprite(item.sprite);
     ctx.save();
+    ctx.translate(toy.x, toy.y);
 
-    // 底部柔和环境光晕
-    const aura = ctx.createRadialGradient(cx, cy, maxRadius * 0.3, cx, cy, maxRadius * 1.16);
-    aura.addColorStop(0, p.accentGlow);
-    aura.addColorStop(0.75, 'rgba(0,0,0,0.22)');
-    aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = aura;
+    // 1. 柔和接触投影
+    ctx.fillStyle = 'rgba(85, 52, 38, 0.16)';
     ctx.beginPath();
-    ctx.arc(cx, cy, maxRadius * 1.16, 0, Math.PI * 2);
+    ctx.ellipse(0, toy.r * 0.86, toy.r * 0.78, toy.r * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // 魔盘外框投影
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-    ctx.shadowBlur = 32;
-    ctx.shadowOffsetY = 12;
-    ctx.fillStyle = p.wheelOuter;
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxRadius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 精致外金属镶边（紫檀鎏金 / 漆器金缘 / 古铜星盘）
-    const rimGrad = ctx.createLinearGradient(cx - maxRadius, cy - maxRadius, cx + maxRadius, cy + maxRadius);
-    rimGrad.addColorStop(0, p.wheelMetalLight);
-    rimGrad.addColorStop(0.28, p.wheelMetal);
-    rimGrad.addColorStop(0.55, p.wheelMetalDark);
-    rimGrad.addColorStop(0.82, p.wheelMetal);
-    rimGrad.addColorStop(1, p.wheelMetalLight);
-
-    ctx.strokeStyle = rimGrad;
-    ctx.lineWidth = 6.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, maxRadius - 3.2, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 扇区外框精准指针刻度（帮助玩家直觉对齐光轴！）
-    const step = (Math.PI * 2) / sectors;
-    for (let s = 0; s < sectors; s++) {
-      const ang = -Math.PI / 2 + s * step;
-      const x1 = cx + Math.cos(ang) * (maxRadius - 9);
-      const y1 = cy + Math.sin(ang) * (maxRadius - 9);
-      const x2 = cx + Math.cos(ang) * (maxRadius - 2);
-      const y2 = cy + Math.sin(ang) * (maxRadius - 2);
-      ctx.strokeStyle = p.wheelMetalLight;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // 细微径向对准导引星线
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * hubRadius, cy + Math.sin(ang) * hubRadius);
-      ctx.lineTo(cx + Math.cos(ang) * (maxRadius - 10), cy + Math.sin(ang) * (maxRadius - 10));
-      ctx.stroke();
-    }
-
-    // 逐环绘制独立旋转轨道（从外到内，呈现立体阶梯感）
-    for (let r = rings - 1; r >= 0; r--) {
-      const outerR = hubRadius + ringWidth * (r + 1);
-      const innerR = hubRadius + ringWidth * r;
-      const isDragging = state.dragRing === r;
-      const isHintRing = state.hint && state.hint.ring === r;
-      const ringAngle = state.ringAngles[r] || 0;
-
+    // 2. 匹配顶部订单时的金光呼吸提示（一眼锁定目标！）
+    if (isWanted) {
+      const pulse = 0.7 + 0.3 * Math.sin(time * 6 + toy.id);
       ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.globalAlpha = 0.55 * pulse;
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(cx, cy, outerR - 1.5, 0, Math.PI * 2);
-      ctx.arc(cx, cy, innerR + 1.5, 0, Math.PI * 2, true);
-      ctx.fillStyle = p.ringTrack[r % p.ringTrack.length];
-      ctx.fill();
-
-      // 拖拽或提示高亮环轨边缘
-      if (isDragging || isHintRing) {
-        const pulse = isHintRing ? 0.55 + 0.45 * Math.sin(time * 6) : 0.95;
-        ctx.strokeStyle = isHintRing ? p.accentStrong : p.accent;
-        ctx.globalAlpha = pulse;
-        ctx.lineWidth = isDragging ? 3 : 2.6;
-        ctx.shadowColor = p.accent;
-        ctx.shadowBlur = 14;
-        ctx.beginPath();
-        ctx.arc(cx, cy, outerR - 2, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(cx, cy, innerR + 2, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.shadowBlur = 0;
-      } else {
-        // 常规环间金丝分隔线
-        ctx.strokeStyle = 'rgba(255, 230, 175, 0.22)';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(cx, cy, outerR - 1.5, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      // 随环转动的细密齿轮刻度 & 槽位凹坑
-      ctx.translate(cx, cy);
-      ctx.rotate(ringAngle);
-
-      for (let s = 0; s < sectors; s++) {
-        const ang = -Math.PI / 2 + s * step;
-        const gx = Math.cos(ang) * ringRadii[r];
-        const gy = Math.sin(ang) * ringRadii[r];
-
-        // 凹陷晶槽底座
-        ctx.beginPath();
-        ctx.arc(gx, gy, layout.gemRadius * 0.92, 0, Math.PI * 2);
-        ctx.fillStyle = p.slotWell;
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 236, 195, 0.14)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // 扇区之间的小雕花铆钉，旋转时极有机械质感
-        const midAng = ang + step * 0.5;
-        const rx = Math.cos(midAng) * ringRadii[r];
-        const ry = Math.sin(midAng) * ringRadii[r];
-        ctx.fillStyle = 'rgba(255, 224, 160, 0.25)';
-        ctx.beginPath();
-        ctx.arc(rx, ry, 2.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
+      ctx.arc(0, 0, toy.r + 3.5, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
-    // 盘心法阵 / 琉璃心徽（随通关进度旋转充能）
-    ctx.save();
-    ctx.translate(cx, cy);
+    // 3. 应用 Q 弹物理挤压形变与旋转
+    ctx.rotate(toy.angle);
+    const lockBoost = isAimLocked ? 1.09 + 0.04 * Math.sin(time * 14) : 1;
+    ctx.scale(toy.sx * lockBoost, toy.sy * lockBoost);
 
-    const hubGrad = ctx.createRadialGradient(-hubRadius * 0.25, -hubRadius * 0.25, 2, 0, 0, hubRadius);
-    hubGrad.addColorStop(0, p.wheelMetalLight);
-    hubGrad.addColorStop(0.25, p.centerHub);
-    hubGrad.addColorStop(1, '#090c18');
-    ctx.fillStyle = hubGrad;
+    // 4. 柔和通透糖果扭蛋托底球（让每款颜色区分一眼爆表！）
+    const bubbleGrad = ctx.createRadialGradient(-toy.r * 0.3, -toy.r * 0.35, toy.r * 0.1, 0, 0, toy.r);
+    bubbleGrad.addColorStop(0, '#ffffff');
+    bubbleGrad.addColorStop(0.55, item.bg);
+    bubbleGrad.addColorStop(0.88, item.ring);
+    bubbleGrad.addColorStop(1, item.color);
+
+    ctx.fillStyle = bubbleGrad;
     ctx.beginPath();
-    ctx.arc(0, 0, hubRadius - 1, 0, Math.PI * 2);
+    ctx.arc(0, 0, toy.r, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = p.wheelMetal;
-    ctx.lineWidth = 3;
+    // 干净彩色描边
+    ctx.lineWidth = isAimLocked ? 3.4 : isWanted ? 2.6 : 1.8;
+    ctx.strokeStyle = isAimLocked ? '#ffcf26' : isWanted ? item.color : 'rgba(255,255,255,0.92)';
     ctx.stroke();
 
-    // 进度圆弧
-    const progress = state.totalGems > 0 ? state.clearedGems / state.totalGems : 0;
-    ctx.strokeStyle = p.accentStrong;
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.shadowColor = p.accent;
-    ctx.shadowBlur = 12;
-    ctx.beginPath();
-    ctx.arc(0, 0, hubRadius - 7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    // 盘心旋转星芒/莲花饰纹
-    ctx.rotate(time * 0.35);
-    ctx.strokeStyle = 'rgba(255, 235, 180, 0.36)';
-    ctx.lineWidth = 1.4;
-    const petals = theme.id === 'cn' ? 8 : theme.id === 'jp' ? 5 : 6;
-    for (let i = 0; i < petals; i++) {
-      const a = (Math.PI * 2 * i) / petals;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * (hubRadius * 0.56), Math.sin(a) * (hubRadius * 0.56));
-      ctx.stroke();
+    // 5. 高清 3D 透明精灵图（略大于泡泡内圈，呈现饱满呼之欲出的立体感！）
+    if (img && img.complete && img.naturalWidth > 0) {
+      const sz = toy.r * 1.92;
+      ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz);
     }
 
-    // 中心百分比文本
-    ctx.rotate(-time * 0.35);
-    ctx.fillStyle = p.textPrimary;
-    ctx.font = `800 ${Math.max(12, Math.round(hubRadius * 0.36))}px ${theme.fontFamily}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${Math.round(progress * 100)}%`, 0, 1);
+    // 6. 顶角水晶泡泡小高光
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.beginPath();
+    ctx.ellipse(-toy.r * 0.42, -toy.r * 0.46, toy.r * 0.24, toy.r * 0.12, -0.65, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.restore();
+    // 7. 瞄准锁定十字星标
+    if (isAimLocked) {
+      ctx.rotate(-toy.angle);
+      ctx.strokeStyle = '#ff5268';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, toy.r + 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     ctx.restore();
   }
 
-  // 绘制实时共振贯通光束预览（玩家一对齐立刻亮起，多巴胺预告！）
-  function drawResonancePreviews(ctx, layout, state, theme, time) {
-    if (!state.activeRays || state.activeRays.length === 0) return;
+  // 绘制带 2 次镜面墙壁反射的彩虹瞄准虚线
+  function drawAimPreview(ctx, aimTrace, isMega, theme, time) {
+    if (!aimTrace || aimTrace.points.length < 2) return;
+    const pts = aimTrace.points;
 
-    state.activeRays.forEach(ray => {
-      if (ray.gems.length < 2) return; // 2连及以上才拉起震撼能量连线
-      const colorObj = ray.color >= 0 ? theme.colors[ray.color] : { hex: '#ffe169', light: '#ffffff' };
-      const pulse = 0.65 + 0.35 * Math.sin(time * 7);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
-      const pts = ray.pathNodes.map(node =>
-        getSlotPos(layout, node.r, node.s, state.sectors, state.ringAngles[node.r] || 0)
-      );
-
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // 外围脉冲能量光带
+    if (isMega) {
+      const grad = ctx.createLinearGradient(pts[0].x, pts[0].y, pts[pts.length - 1].x, pts[pts.length - 1].y);
+      grad.addColorStop(0, '#ff4d79');
+      grad.addColorStop(0.25, '#ffb703');
+      grad.addColorStop(0.5, '#27c47a');
+      grad.addColorStop(0.75, '#239cff');
+      grad.addColorStop(1, '#a962ff');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 8;
+      ctx.globalAlpha = 0.55;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-
-      ctx.strokeStyle = colorObj.hex;
-      ctx.globalAlpha = 0.45 * pulse;
-      ctx.lineWidth = 14;
-      ctx.shadowColor = colorObj.hex;
-      ctx.shadowBlur = 20;
       ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
 
-      // 核心流动光弦
-      ctx.globalAlpha = 0.92;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3.2;
-      ctx.setLineDash([8, 8]);
-      ctx.lineDashOffset = -time * 48;
-      ctx.stroke();
-      ctx.setLineDash([]);
+    // 流动彩色点状弹道轨迹
+    ctx.strokeStyle = isMega ? '#ffffff' : theme.palette.accent;
+    ctx.lineWidth = isMega ? 4.2 : 4;
+    ctx.setLineDash([3, 12]);
+    ctx.lineDashOffset = -time * 75;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-      // 在光束最外端绘制醒目「x2 / x3」徽章
-      const outerPt = pts[0];
-      const badgeDist = layout.gemRadius + 13;
-      const bx = outerPt.x + Math.cos(outerPt.angle) * badgeDist;
-      const by = outerPt.y + Math.sin(outerPt.angle) * badgeDist;
+    // 终点命中指示光圈
+    const end = pts[pts.length - 1];
+    ctx.fillStyle = isMega ? '#ffcf26' : theme.palette.accent;
+    ctx.beginPath();
+    ctx.arc(end.x, end.y, 7 + Math.sin(time * 12) * 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
 
-      ctx.shadowColor = colorObj.hex;
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = colorObj.hex;
+    ctx.restore();
+  }
+
+  // 绘制高速飞行的弹珠（首撞锁频后携带同款迷你 3D 头像与剩余弹跳计数！）
+  function drawBall(ctx, ball, theme, time) {
+    if (!ball) return;
+    const isMega = ball.isMega;
+    const lockedItem = ball.lockedType >= 0 ? theme.items[ball.lockedType] : null;
+    const mainColor = isMega ? '#ffcf26' : lockedItem ? lockedItem.color : theme.palette.accent;
+
+    ctx.save();
+
+    // 绚丽渐隐光带拖尾
+    ball.trail.forEach((tr, idx) => {
+      const ratio = (idx + 1) / ball.trail.length;
+      ctx.save();
+      ctx.globalAlpha = ratio * 0.52;
+      ctx.fillStyle = isMega ? `hsl(${(time * 360 + idx * 32) % 360}, 95%, 62%)` : mainColor;
       ctx.beginPath();
-      ctx.roundRect(bx - 18, by - 11, 36, 22, 11);
+      ctx.arc(tr.x, tr.y, ball.r * ratio * 0.92, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 12px "Inter", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(ray.hasRefract ? `⚡x${ray.gems.length}` : `x${ray.gems.length}`, bx, by + 0.5);
-
       ctx.restore();
     });
-  }
 
-  // 色盲友好精致微纹章
-  function drawInnerSymbol(ctx, symbol, rad, color) {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.globalAlpha = 0.55;
-    const k = rad * 0.34;
-    ctx.beginPath();
-    if (symbol === 'sun') {
-      ctx.arc(0, 0, k * 0.65, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (symbol === 'leaf') {
-      ctx.moveTo(0, -k);
-      ctx.quadraticCurveTo(k, 0, 0, k);
-      ctx.quadraticCurveTo(-k, 0, 0, -k);
-      ctx.stroke();
-    } else if (symbol === 'wave') {
-      ctx.moveTo(-k, 0);
-      ctx.quadraticCurveTo(-k * 0.5, -k * 0.8, 0, 0);
-      ctx.quadraticCurveTo(k * 0.5, k * 0.8, k, 0);
-      ctx.stroke();
-    } else if (symbol === 'lotus') {
-      ctx.moveTo(0, -k);
-      ctx.lineTo(k * 0.85, k * 0.55);
-      ctx.lineTo(-k * 0.85, k * 0.55);
-      ctx.closePath();
-      ctx.stroke();
-    } else if (symbol === 'blossom') {
-      for (let i = 0; i < 4; i++) {
-        const a = (Math.PI / 2) * i;
-        ctx.moveTo(0, 0);
-        ctx.arc(Math.cos(a) * k * 0.48, Math.sin(a) * k * 0.48, k * 0.32, 0, Math.PI * 2);
-      }
-      ctx.fill();
+    ctx.translate(ball.x, ball.y);
+
+    // 霓虹外光环
+    ctx.shadowColor = isMega ? '#ff6b98' : mainColor;
+    ctx.shadowBlur = isMega ? 24 : 16;
+
+    const grad = ctx.createRadialGradient(-4, -4, 2, 0, 0, ball.r);
+    if (isMega) {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.35, '#ffe866');
+      grad.addColorStop(0.7, '#ff4d94');
+      grad.addColorStop(1, '#6b5cff');
     } else {
-      ctx.rect(-k * 0.65, -k * 0.65, k * 1.3, k * 1.3);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  // 绘制单个晶核（按 CN琉璃玉 / JP和菓子 / US切面宝石 差异化精绘）
-  function drawGem(ctx, x, y, rad, cell, isExposed, isInChain, isOrderMatch, theme, time) {
-    ctx.save();
-    ctx.translate(x, y);
-
-    const style = theme.gemStyle;
-    const isWild = cell.type === 'wild';
-    const colorObj = isWild
-      ? { hex: '#ffd84d', light: '#fff9d6', dark: '#a36800', glow: 'rgba(255, 216, 77, 0.85)', symbol: 'sun' }
-      : theme.colors[cell.color];
-
-    // 轻微呼吸放大（若匹配当前顶部订单或处于共振链中）
-    let scale = 1;
-    if (isInChain) {
-      scale = 1.07 + 0.04 * Math.sin(time * 8);
-    } else if (isExposed && isOrderMatch) {
-      scale = 1.03 + 0.025 * Math.sin(time * 5);
-    } else if (!isExposed) {
-      scale = 0.94;
-    }
-    ctx.scale(scale, scale);
-
-    // 底部柔和阴影
-    ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.beginPath();
-    ctx.arc(0, 3.5, rad * 0.96, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // 可点击/可共振外发光环
-    if (isExposed && !cell.frozen) {
-      ctx.save();
-      ctx.shadowColor = colorObj.hex;
-      ctx.shadowBlur = isInChain ? 20 : isOrderMatch ? 14 : 6;
-      ctx.strokeStyle = isInChain ? '#ffffff' : isOrderMatch ? colorObj.light : 'rgba(255,255,255,0.38)';
-      ctx.lineWidth = isInChain ? 2.6 : isOrderMatch ? 2 : 1.1;
-      ctx.beginPath();
-      ctx.arc(0, 0, rad + 2.5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, lockedItem ? lockedItem.ring : '#ffe599');
+      grad.addColorStop(1, mainColor);
     }
 
-    if (!isExposed) {
-      ctx.filter = 'brightness(0.66) saturate(0.82)';
-    }
-
-    if (style === 'crystal') {
-      // === 欧美奇幻：多面体璀璨切割宝石 ===
-      const sides = 8;
-      const drawPoly = (rScale) => {
-        ctx.beginPath();
-        for (let i = 0; i < sides; i++) {
-          const a = (Math.PI * 2 * i) / sides - Math.PI / 8;
-          const px = Math.cos(a) * rad * rScale;
-          const py = Math.sin(a) * rad * rScale;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-      };
-
-      const grad = ctx.createLinearGradient(-rad, -rad, rad, rad);
-      grad.addColorStop(0, colorObj.light);
-      grad.addColorStop(0.45, colorObj.hex);
-      grad.addColorStop(1, colorObj.dark);
-      drawPoly(1.0);
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // 内切面（台面 Table）
-      drawPoly(0.58);
-      const innerGrad = ctx.createRadialGradient(-rad * 0.15, -rad * 0.2, 1, 0, 0, rad * 0.6);
-      innerGrad.addColorStop(0, '#ffffff');
-      innerGrad.addColorStop(0.35, colorObj.light);
-      innerGrad.addColorStop(1, colorObj.hex);
-      ctx.fillStyle = innerGrad;
-      ctx.fill();
-
-      // 切割棱线
-      ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < sides; i++) {
-        const a = (Math.PI * 2 * i) / sides - Math.PI / 8;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * rad * 0.58, Math.sin(a) * rad * 0.58);
-        ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
-        ctx.stroke();
-      }
-      drawInnerSymbol(ctx, colorObj.symbol, rad, '#ffffff');
-    } else if (style === 'wagashi') {
-      // === 日本京都：半透明寒天和菓子玉 + 金箔微光 ===
-      const bodyGrad = ctx.createRadialGradient(-rad * 0.3, -rad * 0.32, rad * 0.1, 0, 0, rad);
-      bodyGrad.addColorStop(0, '#ffffff');
-      bodyGrad.addColorStop(0.28, colorObj.light);
-      bodyGrad.addColorStop(0.75, colorObj.hex);
-      bodyGrad.addColorStop(1, colorObj.dark);
-
-      // 柔和的梅花/圆润菓子轮廓
-      ctx.beginPath();
-      ctx.arc(0, 0, rad, 0, Math.PI * 2);
-      ctx.fillStyle = bodyGrad;
-      ctx.fill();
-
-      // 和菓子细腻旋纹
-      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = 1.2;
-      for (let i = 0; i < 5; i++) {
-        const a = (Math.PI * 2 * i) / 5;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(
-          Math.cos(a + 0.3) * rad * 0.55,
-          Math.sin(a + 0.3) * rad * 0.55,
-          Math.cos(a) * rad * 0.9,
-          Math.sin(a) * rad * 0.9
-        );
-        ctx.stroke();
-      }
-
-      // 顶部一小片精致金箔点缀
-      ctx.fillStyle = '#ffdf78';
-      ctx.beginPath();
-      ctx.ellipse(-rad * 0.12, -rad * 0.18, rad * 0.16, rad * 0.1, -0.4, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 晶莹果冻反光月牙
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.beginPath();
-      ctx.ellipse(-rad * 0.36, -rad * 0.38, rad * 0.24, rad * 0.12, -0.7, 0, Math.PI * 2);
-      ctx.fill();
-      drawInnerSymbol(ctx, colorObj.symbol, rad, '#fff8ea');
-    } else {
-      // === 中国国潮：温润次表面散射琉璃玉珠 + 鎏金细圈 ===
-      // 鎏金外托
-      ctx.beginPath();
-      ctx.arc(0, 0, rad * 1.02, 0, Math.PI * 2);
-      ctx.fillStyle = '#d9a44b';
-      ctx.fill();
-
-      // 温润琉璃珠体
-      const jadeGrad = ctx.createRadialGradient(-rad * 0.28, -rad * 0.28, rad * 0.08, 0, 0, rad * 0.92);
-      jadeGrad.addColorStop(0, '#ffffff');
-      jadeGrad.addColorStop(0.22, colorObj.light);
-      jadeGrad.addColorStop(0.68, colorObj.hex);
-      jadeGrad.addColorStop(1, colorObj.dark);
-
-      ctx.beginPath();
-      ctx.arc(0, 0, rad * 0.91, 0, Math.PI * 2);
-      ctx.fillStyle = jadeGrad;
-      ctx.fill();
-
-      // 底部透光次表面反光
-      const subGrad = ctx.createRadialGradient(rad * 0.25, rad * 0.35, 1, rad * 0.2, rad * 0.3, rad * 0.6);
-      subGrad.addColorStop(0, colorObj.light);
-      subGrad.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.globalAlpha = 0.45;
-      ctx.fillStyle = subGrad;
-      ctx.beginPath();
-      ctx.arc(0, 0, rad * 0.88, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      // 精致玉质镜面高光
-      ctx.fillStyle = 'rgba(255,255,255,0.8)';
-      ctx.beginPath();
-      ctx.ellipse(-rad * 0.32, -rad * 0.34, rad * 0.26, rad * 0.13, -0.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      drawInnerSymbol(ctx, colorObj.symbol, rad, '#fff8dc');
-    }
-
-    // 万能鎏金星核专属旋转光芒
-    if (isWild) {
-      ctx.filter = 'none';
-      ctx.save();
-      ctx.rotate(time * 2.2);
-      ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = '#ffe47a';
-      ctx.shadowBlur = 12;
-      ctx.beginPath();
-      for (let i = 0; i < 8; i++) {
-        const rLen = i % 2 === 0 ? rad * 0.72 : rad * 0.26;
-        const a = (Math.PI * i) / 4;
-        const px = Math.cos(a) * rLen;
-        const py = Math.sin(a) * rLen;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 冰封晶壳叠加
-    if (cell.frozen) {
-      ctx.filter = 'none';
-      ctx.save();
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI * 2 * i) / 6 - Math.PI / 6;
-        const px = Math.cos(a) * (rad * 1.08);
-        const py = Math.sin(a) * (rad * 1.08);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-
-      const iceGrad = ctx.createLinearGradient(-rad, -rad, rad, rad);
-      iceGrad.addColorStop(0, 'rgba(225, 250, 255, 0.72)');
-      iceGrad.addColorStop(0.5, 'rgba(120, 215, 255, 0.38)');
-      iceGrad.addColorStop(1, 'rgba(40, 145, 210, 0.62)');
-      ctx.fillStyle = iceGrad;
-      ctx.fill();
-      ctx.strokeStyle = '#d4f6ff';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // 冰裂纹
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(-rad * 0.5, -rad * 0.2);
-      ctx.lineTo(0, rad * 0.15);
-      ctx.lineTo(rad * 0.45, -rad * 0.35);
-      ctx.moveTo(0, rad * 0.15);
-      ctx.lineTo(-rad * 0.15, rad * 0.55);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
-  // 绘制核心原创机关：折光棱镜（Prism Refractor）
-  function drawPrism(ctx, x, y, angle, rad, dir, isActive, time) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle + Math.PI / 2); // 使本地坐标的 "下方(+Y)" 指向盘心，"右(+X)" 指向顺时针方向
-
-    const pulse = isActive ? 1.08 + 0.06 * Math.sin(time * 9) : 1;
-    ctx.scale(pulse, pulse);
-
-    // 虹彩菱形底座
-    ctx.shadowColor = isActive ? '#38e8ff' : '#a8e6ff';
-    ctx.shadowBlur = isActive ? 22 : 10;
-
-    ctx.beginPath();
-    ctx.moveTo(0, -rad * 1.05);
-    ctx.lineTo(rad * 0.92, 0);
-    ctx.lineTo(0, rad * 1.05);
-    ctx.lineTo(-rad * 0.92, 0);
-    ctx.closePath();
-
-    const grad = ctx.createLinearGradient(-rad, -rad, rad, rad);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.32, '#8ef0ff');
-    grad.addColorStop(0.68, '#d49eff');
-    grad.addColorStop(1, '#58c9ff');
     ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, ball.r, 0, Math.PI * 2);
     ctx.fill();
 
+    ctx.lineWidth = 3;
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    // 内部折光方向箭头（从外向内射入，向 dir 方向偏转 1 格！）
-    ctx.strokeStyle = '#0c1c36';
-    ctx.lineWidth = 2.8;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, -rad * 0.48);
-    ctx.lineTo(0, 0);
-    ctx.lineTo(dir * rad * 0.45, rad * 0.36);
-    ctx.stroke();
-
-    // 箭头尖端
-    const tipX = dir * rad * 0.45;
-    const tipY = rad * 0.36;
-    ctx.fillStyle = '#0c1c36';
-    ctx.beginPath();
-    ctx.arc(tipX, tipY, 2.8, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  // 绘制第 1 关和提示手势引导
-  function drawTutorialOverlay(ctx, layout, state, theme, time) {
-    if (!state.hint && state.tutorialStep !== 'spin') return;
-    const targetRing = state.hint ? state.hint.ring : state.rings - 1;
-    const dir = state.hint ? state.hint.dir : -1;
-    const r = layout.ringRadii[targetRing];
-
-    ctx.save();
-    const startAng = -Math.PI / 2 + 0.15;
-    const sweep = dir * 0.72;
-    const prog = (time * 1.15) % 1;
-    const curAng = startAng + sweep * prog;
-
-    // 引导弧线
-    ctx.strokeStyle = theme.palette.accentStrong;
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.globalAlpha = 0.78;
-    ctx.shadowColor = theme.palette.accent;
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ctx.arc(layout.cx, layout.cy, r, startAng, startAng + sweep, dir < 0);
-    ctx.stroke();
-
-    // 滑动脉冲光指点
-    const fx = layout.cx + Math.cos(curAng) * r;
-    const fy = layout.cy + Math.sin(curAng) * r;
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(fx, fy, 9, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = theme.palette.accentStrong;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(fx, fy, 13 + Math.sin(time * 8) * 3, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  function render(ctx, width, height, state, theme, time) {
-    ctx.clearRect(0, 0, width, height);
-
-    const shake = window.PS.VFX.getShakeOffset();
-    ctx.save();
-    ctx.translate(shake.x, shake.y);
-
-    drawAmbientMotes(ctx, width, height, theme, time);
-
-    const layout = getLayout(width, height, state.rings);
-    drawWheelBase(ctx, layout, state, theme, time);
-
-    // 建立可采集与共振链快速查找表
-    const exposedSet = new Set();
-    const chainSet = new Set();
-    const activePrismSet = new Set();
-    const activeOrderColors = new Set(state.activeOrders.filter(Boolean).map(o => o.color));
-
-    (state.activeRays || []).forEach(ray => {
-      ray.gems.forEach(g => {
-        exposedSet.add(`${g.r},${g.s}`);
-        if (ray.gems.length >= 2) chainSet.add(`${g.r},${g.s}`);
-      });
-      ray.prisms.forEach(pr => activePrismSet.add(`${pr.r},${pr.s}`));
-    });
-
-    // 先画共振光束预览在晶核下层，光效更融合
-    drawResonancePreviews(ctx, layout, state, theme, time);
-
-    // 绘制所有晶核与折光棱镜
-    for (let r = 0; r < state.rings; r++) {
-      const ringAng = state.ringAngles[r] || 0;
-      for (let s = 0; s < state.sectors; s++) {
-        const cell = state.grid[r][s];
-        if (!cell) continue;
-        const pos = getSlotPos(layout, r, s, state.sectors, ringAng);
-        const key = `${r},${s}`;
-
-        if (cell.type === 'prism') {
-          drawPrism(ctx, pos.x, pos.y, pos.angle, layout.gemRadius * 0.94, cell.dir, activePrismSet.has(key), time);
-        } else {
-          const isExposed = exposedSet.has(key);
-          const isInChain = chainSet.has(key);
-          const isOrderMatch = cell.type === 'wild' || activeOrderColors.has(cell.color);
-          drawGem(ctx, pos.x, pos.y, layout.gemRadius, cell, isExposed, isInChain, isOrderMatch, theme, time);
-        }
+    // 锁频后显示小图标，或者彩虹炮显示闪亮大星星
+    if (isMega) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', 0, 1);
+    } else if (lockedItem) {
+      const img = getSprite(lockedItem.sprite);
+      if (img && img.complete && img.naturalWidth > 0) {
+        const s = ball.r * 1.45;
+        ctx.drawImage(img, -s / 2, -s / 2, s, s);
       }
     }
 
-    // 绘制指引动画
-    if (state.hint && state.hint.type === 'spin') {
-      drawTutorialOverlay(ctx, layout, state, theme, time);
-    } else if (state.hint && state.hint.type === 'tap') {
-      const pos = getSlotPos(layout, state.hint.r, state.hint.s, state.sectors, state.ringAngles[state.hint.r] || 0);
-      ctx.save();
-      const pulse = 1 + 0.18 * Math.sin(time * 9);
-      ctx.strokeStyle = theme.palette.accentStrong;
-      ctx.lineWidth = 3.5;
-      ctx.shadowColor = theme.palette.accentStrong;
-      ctx.shadowBlur = 16;
+    ctx.restore();
+  }
+
+  // 绘制底部 Q 弹果冻大炮 + 彩虹 Fever 充能弧
+  function drawCannon(ctx, layout, state, theme, time) {
+    const { cannonX, cannonY } = layout;
+    const p = theme.palette;
+    const isMega = state.megaReady;
+    const recoil = state.cannonRecoil || 0;
+
+    ctx.save();
+    ctx.translate(cannonX, cannonY);
+
+    // 底座弯月形彩虹 Fever 能量弧
+    const arcR = 44;
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.beginPath();
+    ctx.arc(0, 4, arcR, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+
+    const feverRatio = isMega ? 1 : Math.min(1, state.fever / 100);
+    if (feverRatio > 0.01) {
+      const fGrad = ctx.createLinearGradient(-arcR, 0, arcR, 0);
+      fGrad.addColorStop(0, '#ff4d79');
+      fGrad.addColorStop(0.5, '#ffcf26');
+      fGrad.addColorStop(1, '#23e89c');
+      ctx.strokeStyle = fGrad;
+      ctx.shadowColor = isMega ? '#ffcf26' : 'transparent';
+      ctx.shadowBlur = isMega ? 14 : 0;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, layout.gemRadius * 1.25 * pulse, 0, Math.PI * 2);
+      ctx.arc(0, 4, arcR, Math.PI * 1.08, Math.PI * (1.08 + 0.84 * feverRatio));
       ctx.stroke();
-      ctx.restore();
+      ctx.shadowBlur = 0;
     }
 
-    // 渲染所有上层电影级粒子与光束特效
+    // 旋转炮管
+    ctx.save();
+    ctx.rotate(state.aimAngle + Math.PI / 2);
+    ctx.translate(0, recoil * 10);
+    ctx.scale(1 + recoil * 0.14, 1 - recoil * 0.14);
+
+    // 炮身投影
+    ctx.shadowColor = 'rgba(60, 30, 20, 0.25)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+
+    // 胖嘟嘟果冻炮管
+    const barrelGrad = ctx.createLinearGradient(-16, 0, 16, 0);
+    if (isMega) {
+      barrelGrad.addColorStop(0, '#ff4d94');
+      barrelGrad.addColorStop(0.5, '#ffe052');
+      barrelGrad.addColorStop(1, '#38c7ff');
+    } else {
+      barrelGrad.addColorStop(0, p.cannonMain);
+      barrelGrad.addColorStop(0.5, p.accentStrong);
+      barrelGrad.addColorStop(1, p.cannonMain);
+    }
+    ctx.fillStyle = barrelGrad;
+    ctx.beginPath();
+    ctx.roundRect(-15, -34, 30, 36, 12);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // 炮口金色镶圈
+    ctx.fillStyle = p.cannonRim;
+    ctx.beginPath();
+    ctx.roundRect(-18, -38, 36, 10, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+
+    // 圆形果冻炮座
+    const baseGrad = ctx.createRadialGradient(-7, -8, 2, 0, 0, 26);
+    baseGrad.addColorStop(0, '#ffffff');
+    baseGrad.addColorStop(0.35, isMega ? '#ffe266' : p.cannonRim);
+    baseGrad.addColorStop(1, isMega ? '#ff4d94' : p.cannonMain);
+    ctx.fillStyle = baseGrad;
+    ctx.beginPath();
+    ctx.arc(0, 2, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // 炮座中心装填球图标
+    if (!state.ball) {
+      const pulse = 1 + 0.1 * Math.sin(time * (isMega ? 10 : 5));
+      ctx.scale(pulse, pulse);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(isMega ? '🔥' : '●', 0, 2);
+    }
+
+    ctx.restore();
+  }
+
+  // 绘制 Q 弹糖果星光弹力柱（Pinball Bumper：弹珠击中加速 + 奖励弹跳与能量！）
+  function drawBumpers(ctx, bumpers, theme, time) {
+    if (!bumpers || bumpers.length === 0) return;
+    bumpers.forEach(bp => {
+      const hitPulse = 1 + (bp.hitAnim || 0) * 0.32;
+      const idlePulse = 1 + 0.03 * Math.sin(time * 4 + bp.x);
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+      ctx.scale(hitPulse * idlePulse, hitPulse * idlePulse);
+
+      // 柔和底座阴影
+      ctx.fillStyle = 'rgba(110, 62, 42, 0.16)';
+      ctx.beginPath();
+      ctx.arc(0, 4, bp.r + 1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 糖果外光环
+      const grad = ctx.createRadialGradient(-bp.r * 0.3, -bp.r * 0.3, 2, 0, 0, bp.r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.42, '#ffe875');
+      grad.addColorStop(1, theme.palette.accentStrong);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, bp.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+
+      // 中央发光五角星
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', 0, 1);
+
+      ctx.restore();
+    });
+  }
+
+  function render(ctx, width, height, state, theme, time) {
+    preloadThemeSprites(theme);
+    ctx.clearRect(0, 0, width, height);
+
+    const shake = window.PS.VFX.getShakeOffset();
+    const layout = getLayout(width, height);
+
+    ctx.save();
+    ctx.translate(shake.x, shake.y);
+
+    // 1. 亚克力玻璃箱
+    drawGlassBox(ctx, layout, theme, time, state.boxShakeX || 0, state.boxShakeY || 0);
+
+    // 2. 糖果星光弹力柱
+    drawBumpers(ctx, state.bumpers, theme, time);
+
+    // 2. 活跃订单目标款式集合（高亮呼吸引导）
+    const wantedSet = new Set(state.activeOrders.filter(Boolean).map(o => o.type));
+
+    // 3. 箱内所有 3D 盲盒玩具
+    ctx.save();
+    ctx.translate(state.boxShakeX || 0, state.boxShakeY || 0);
+    const lockedId = state.aimTrace && state.aimTrace.hitToy ? state.aimTrace.hitToy.id : -1;
+    state.toys.forEach(toy => {
+      const item = theme.items[toy.type];
+      if (!item) return;
+      drawToy(ctx, toy, item, wantedSet.has(toy.type), toy.id === lockedId, time);
+    });
+    ctx.restore();
+
+    // 4. 瞄准反弹轨迹预览
+    if (state.isAiming && !state.ball) {
+      drawAimPreview(ctx, state.aimTrace, state.megaReady, theme, time);
+    }
+
+    // 5. 飞行中的弹珠
+    drawBall(ctx, state.ball, theme, time);
+
+    // 6. 底部果冻大炮
+    drawCannon(ctx, layout, state, theme, time);
+
+    // 7. 上层爆汁粒子、闪电连击、飞行 3D 玩具、夸张连击字、彩带
     window.PS.VFX.render(ctx);
 
     ctx.restore();
     return layout;
   }
 
-  return { getLayout, getSlotPos, render };
+  return { getLayout, getSprite, preloadThemeSprites, render };
 })();
